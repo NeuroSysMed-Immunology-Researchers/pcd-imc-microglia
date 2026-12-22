@@ -10,7 +10,7 @@ knitr::opts_knit$set(root.dir = .root)
 
 CD8a⁺ T cells were outlined by hand in Fiji (`data/tcell_outlines_imc/`, one `.zip` or `.roi` per
 ROI; a ROI without a file has none). Density per patient, distance to vessels and density per layer.
-Fig. S4D is built in `FigS4.Rmd`.
+Fig. S4d is built in `FigS4.Rmd`.
 
 ```{r lm-setup, include=FALSE}
 knitr::opts_chunk$set(message = FALSE, warning = FALSE)
@@ -115,7 +115,7 @@ knitr::kable(pv, digits = 1, caption = sprintf(
   fmt_d(cliffs(pv$pct_near[pv$Group_ID == "PCD"], pv$pct_near[pv$Group_ID == "Control"]))))
 ```
 
-## T-cell density per layer (Fig. S4D)
+## T-cell density per layer (Fig. S4d)
 
 Each centroid goes to the layer outline that contains it, or to the nearest outline if it lies just
 outside. Density is T cells per mm² of that layer.
@@ -179,7 +179,7 @@ knitr::kable(dens_pl %>% arrange(Group_ID, Patient_ID, region) %>%
                select(Patient_ID, Group_ID, region, n, area_mm2, density),
              digits = 2, caption = "T-cell density per layer, per patient.")
 
-# Fig. S4D legend: mean ± SD over all layers per group, and Cliff's δ per layer
+# Fig. S4d legend: mean ± SD over all layers per group, and Cliff's δ per layer
 all_layers <- dens_pl %>% group_by(Patient_ID, Group_ID) %>%
   summarise(density = sum(n) / sum(area_mm2, na.rm = TRUE), .groups = "drop") %>%
   mutate(region = "all layers")
@@ -195,5 +195,5 @@ bind_rows(mutate(dens_pl, region = as.character(region)), all_layers) %>%
 
 ```{r lm-save}
 saveRDS(list(dens_pl = dens_pl, tc = tc[, c("sample_id", "x", "y")]),
-        file.path(out_dir, "tcell_imc_panels.rds"))   # -> FigS4D, 15-tcells_neighbourhood
+        file.path(out_dir, "tcell_imc_panels.rds"))   # -> FigS4d, 15-tcells_neighbourhood
 ```

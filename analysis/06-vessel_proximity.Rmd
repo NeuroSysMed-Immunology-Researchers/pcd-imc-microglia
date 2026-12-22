@@ -9,7 +9,7 @@ knitr::opts_knit$set(root.dir = .root)
 ```
 
 Distance of every object (all 18 clusters) to the nearest α-SMA⁺ vessel, from the ilastik vessel
-probability maps (`segmentation/vessels/`). Data for Fig. S3A and S3B.
+probability maps (`segmentation/vessels/`). Data for Fig. S3a and S3b.
 
 ```{r ves-setup, include=FALSE}
 knitr::opts_chunk$set(message = FALSE, warning = FALSE)
@@ -46,7 +46,7 @@ vj  <- left_join(key, map_dfr(per_roi, "dist"), by = c("sample_id", "ObjectNumbe
 spe$dist_vessel <- vj$dist_vessel
 ```
 
-## Enrichment near vessels (Fig. S3A)
+## Enrichment near vessels (Fig. S3a)
 
 Each cluster's near-vessel rate vs 10,000 label shuffles within each ROI and within each ROI × layer.
 One-sided P, BH-corrected.
@@ -86,7 +86,7 @@ fe <- obs |>
          log2e_cxr = log2((rate + 1e-3) / (colMeans(null_cxr, na.rm = TRUE)[cl] + 1e-3)),
          sig_core = padj_core < 0.05,
          sig_cxr  = padj_cxr  < 0.05)
-saveRDS(fe, "output/vessel_forest.rds")   # -> FigS3A
+saveRDS(fe, "output/vessel_forest.rds")   # -> FigS3a
 
 fe |> arrange(padj_cxr, desc(log2e)) |>
   transmute(cluster = cl, n, pct_near = round(100 * rate, 1),
@@ -95,7 +95,7 @@ fe |> arrange(padj_cxr, desc(log2e)) |>
   knitr::kable(caption = "log2 observed/expected near-vessel rate under the ROI and the ROI × layer null.")
 ```
 
-## Near-vessel rate per patient (Fig. S3B)
+## Near-vessel rate per patient (Fig. S3b)
 
 Per-patient near-vessel rate per cluster, for clusters with at least 20 objects in that patient.
 
@@ -106,7 +106,7 @@ pp <- as.data.frame(colData(spe)) |>
   group_by(Patient_ID, grp, cluster_celltype) |>
   summarise(rate = 100 * mean(near), n = n(), .groups = "drop") |>
   filter(n >= 20)
-saveRDS(pp, "output/vessel_patient_rate.rds")   # -> FigS3B
+saveRDS(pp, "output/vessel_patient_rate.rds")   # -> FigS3b
 
 c3 <- filter(pp, cluster_celltype == "C3")
 knitr::kable(c3 |> arrange(grp, Patient_ID) |> mutate(rate = round(rate, 1)),

@@ -10,7 +10,7 @@ knitr::opts_knit$set(root.dir = .root)
 
 Signed distance of each object to the Purkinje cell layer (PCL), the interface between the molecular
 and granular outlines (+ molecular, − granular). Tissue pixels on a 3 µm grid get the same distance,
-so density can be normalised to the tissue present at each distance. Data for Fig. 3E.
+so density can be normalised to the tissue present at each distance. Data for Fig. 3e.
 
 ## Setup
 
@@ -121,7 +121,7 @@ tissue_pixels_df <- do.call(rbind, tissue_pixels)
 saveRDS(tissue_pixels_df, "output/tissue_pixels.rds")   # -> 12-purkinje_border_per_patient
 ```
 
-## Tissue-normalised density at the PCL (Fig. 3E)
+## Tissue-normalised density at the PCL (Fig. 3e)
 
 Objects and tissue pixels are smoothed with the same kernel (bandwidth 17 µm); their ratio is objects
 per mm² of tissue at each signed distance, per cluster and group.
@@ -161,7 +161,7 @@ norm_density <- dens_per_cluster %>%
   left_join(tissue_dens, by = c("Group3", "x")) %>%
   mutate(tissue_mm2_per_um = pmax(tissue_mm2_per_um, 1e-6),
          cells_per_mm2     = cells_per_um / tissue_mm2_per_um)
-saveRDS(norm_density, "output/pn_norm_density.rds")   # -> Fig3E
+saveRDS(norm_density, "output/pn_norm_density.rds")   # -> Fig3e
 ```
 
 ```{r pn-save}

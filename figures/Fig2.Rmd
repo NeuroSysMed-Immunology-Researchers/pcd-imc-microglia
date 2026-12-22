@@ -10,11 +10,11 @@ knitr::opts_knit$set(root.dir = .root)
 Builds Figure 2 (`output/figures/Fig2.pdf`) from `output/spe.rds`. Percentages are of each
 patient's objects in the 15 microglial clusters.
 
-- **A** per-patient composition
-- **B** PCA of the per-patient cluster profiles (Control, PCD_1, PCD_2–4)
-- **C** PCA cluster loadings for PC1 and PC2
-- **D** PCD_1 profile: percentage-point difference from PCD_2–4 and from controls
-- **E** per-cluster percentages, Control vs PCD, one dot per patient, Cliff's δ per facet
+- **a** per-patient composition
+- **b** PCA of the per-patient cluster profiles (Control, PCD_1, PCD_2–4)
+- **c** PCA cluster loadings for PC1 and PC2
+- **d** PCD_1 profile: percentage-point difference from PCD_2–4 and from controls
+- **e** per-cluster percentages, Control vs PCD, one dot per patient, Cliff's δ per facet
 
 ```{r fig2-setup, message=FALSE, warning=FALSE}
 library(SpatialExperiment); library(dplyr); library(tidyr)
@@ -61,7 +61,7 @@ load_df <- as.data.frame(pca$rotation[, 1:2]); load_df$cluster <- rownames(load_
 ```
 
 ```{r figure2, fig.width=12, fig.height=19, message=FALSE, warning=FALSE}
-# (A) per-patient composition, C1 at the bottom
+# (a) per-patient composition, C1 at the bottom
 pA <- ggplot(pp, aes(Patient_ID, pct, fill = cluster_celltype)) +
   geom_col(width = 0.85, position = position_stack(reverse = TRUE)) +
   geom_text(data = patient_n, inherit.aes = FALSE,
@@ -75,7 +75,7 @@ pA <- ggplot(pp, aes(Patient_ID, pct, fill = cluster_celltype)) +
   theme_classic(base_size = 11) +
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 
-# (B) patient PCA scores
+# (b) patient PCA scores
 pB <- ggplot(pca_df, aes(PC1, PC2, colour = Group3)) +
   geom_point(size = 4, alpha = 0.85) +
   ggrepel::geom_text_repel(aes(label = Patient_ID), size = 3, show.legend = FALSE, seed = 2) +
@@ -83,7 +83,7 @@ pB <- ggplot(pca_df, aes(PC1, PC2, colour = Group3)) +
   labs(x = paste0("PC1 (", ve[1], "%)"), y = paste0("PC2 (", ve[2], "%)")) +
   theme_minimal(base_size = 11) + theme(legend.position = "top")
 
-# (C) PCA cluster loadings, bars ordered by loading within each PC
+# (c) PCA cluster loadings, bars ordered by loading within each PC
 load_long <- load_df %>%
   tidyr::pivot_longer(c(PC1, PC2), names_to = "PC", values_to = "loading") %>%
   mutate(ykey = paste(PC, cluster, sep = "___"))
@@ -100,7 +100,7 @@ pC <- ggplot(load_long, aes(loading, ykey, fill = cluster)) +
   labs(x = "Loading", y = NULL) +
   theme_minimal(base_size = 9)
 
-# (D) PCD_1 minus the mean per-patient % of each comparator group
+# (d) PCD_1 minus the mean per-patient % of each comparator group
 sp <- pp %>%
   tidyr::complete(tidyr::nesting(Patient_ID, Group_ID, Group3), cluster_celltype,
                   fill = list(pct = 0)) %>%
@@ -121,7 +121,7 @@ pD <- ggplot(sp, aes(vs_pcd24, vs_ctrl, colour = cluster_celltype)) +
        y = "PCD_1 \u2212 Control (percentage points)") +
   theme_minimal(base_size = 11)
 
-# (E) per-cluster % per patient, Control vs PCD; Cliff's δ in the strip (plotmath)
+# (e) per-cluster % per patient, Control vs PCD; Cliff's δ in the strip (plotmath)
 delta_df <- pp %>% group_by(cluster_celltype) %>%
   summarise(d = cliffs(pct[Group_ID == "PCD"], pct[Group_ID == "Control"]), .groups = "drop")
 lab_delta <- setNames(sprintf("%s~(delta=='%s')", as.character(delta_df$cluster_celltype), fmt_d(delta_df$d)),
@@ -144,7 +144,7 @@ pE <- ggplot(pp, aes(Group_ID, pct)) +
 
 figure2 <- (pA | pB) / (pC | pD) / pE +
   plot_layout(heights = c(1, 1, 1.4)) +
-  plot_annotation(tag_levels = "A") &
+  plot_annotation(tag_levels = "a") &
   theme(plot.tag = element_text(size = 14, face = "bold"))
 figure2
 ```

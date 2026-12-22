@@ -9,10 +9,10 @@ knitr::opts_knit$set(root.dir = .root)
 
 Builds Figure S1 (`output/figures/FigS1.pdf`).
 
-- **A** MS cerebellar cortex, 14 markers: fixed images in `data/figure_images/FigS1A/`
-- **B** 10 markers as single objects in the study ROIs, drawn from `data/steinbock/ome` with the
-  marker display of Fig. 1E
-- **C** cerebellum and **D** tonsil controls: fixed images in `data/figure_images/FigS1CD/`
+- **a** MS cerebellar cortex, 14 markers: fixed images in `data/figure_images/FigS1A/`
+- **b** 10 markers as single objects in the study ROIs, drawn from `data/steinbock/ome` with the
+  marker display of Fig. 1e
+- **c** cerebellum and **d** tonsil controls: fixed images in `data/figure_images/FigS1CD/`
 
 ```{r figS1-setup, include=FALSE}
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
@@ -25,7 +25,7 @@ ms_dir   <- "data/figure_images/FigS1A"
 ```
 
 ```{r figS1-build, fig.width=10, fig.height=13.5}
-## ---- Panel A: MS cerebellar cortex ----
+## ---- Panel a: MS cerebellar cortex ----
 ms_files <- sort(list.files(ms_dir, pattern = "\\.tiff?$", full.names = TRUE))   # 01_TMEM119 ... 14_Arg1
 stopifnot(length(ms_files) == 14)
 ms_lab <- sub("^[0-9]+_", "", sub("\\.tiff?$", "", basename(ms_files)))
@@ -52,7 +52,7 @@ row_of <- function(plts) plot_grid(plotlist = plts, nrow = 1) + blk
 panelA <- plot_grid(row_of(lapply(1:7,  ms_panel)), ggdraw() + wht,
                     row_of(lapply(8:14, ms_panel)), ncol = 1, rel_heights = c(1, rgA, 1)) + wht
 
-## ---- Panel B: single objects, 70 µm crops ----
+## ---- Panel b: single objects, 70 µm crops ----
 fields <- tibble::tribble(
   ~marker,      ~channel,   ~sample_id,           ~x0,  ~y0,
   "TMEM119",    "TMEM119",  "TMA1_008",           445,  323,
@@ -105,7 +105,7 @@ panel <- function(k) {
 panelB <- plot_grid(row_of(lapply(1:5,  panel)), ggdraw() + wht,
                     row_of(lapply(6:10, panel)), ncol = 1, rel_heights = c(1, rgB, 1)) + wht
 
-## ---- Panels C and D: cerebellum and tonsil ----
+## ---- Panels c and d: cerebellum and tonsil ----
 cer_img <- magick::image_read(cer_png)
 ton_img <- magick::image_read(ton_png)
 panelC <- ggdraw() + draw_image(cer_img)
@@ -131,11 +131,11 @@ left_lab <- function(p, txt)
             p, ncol = 2, rel_widths = c(strip_w, 1)) + wht
 
 spacer <- ggdraw() + wht
-figS1 <- plot_grid(wrap(left_lab(panelA, "MS cerebellar cortex"), "A", hA), spacer,
-                   wrap(left_lab(panelB, "Cerebellar cortex"),    "B", hB), spacer,
+figS1 <- plot_grid(wrap(left_lab(panelA, "MS cerebellar cortex"), "a", hA), spacer,
+                   wrap(left_lab(panelB, "Cerebellar cortex"),    "b", hB), spacer,
                    panelC, spacer, panelD, ncol = 1,
                    rel_heights = c(hA + lab_h, gap, hB + lab_h, gap, hC, gap, hD),
-                   labels = c("", "", "", "", "C", "", "D"), label_size = 15) + wht
+                   labels = c("", "", "", "", "c", "", "d"), label_size = 15) + wht
 TH <- (hA + hB + hC + hD) + 2 * lab_h + 3 * gap       # total figure height (in)
 figS1
 ```

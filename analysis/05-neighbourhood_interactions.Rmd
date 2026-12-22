@@ -10,7 +10,7 @@ knitr::opts_knit$set(root.dir = .root)
 
 Label-permutation test on the 10-nearest-neighbour graph of each ROI, as in the "classic" method
 of `imcRtools::testInteractions`: cluster labels are shuffled 1,000 times per ROI. `sigval`: +1
-attraction, −1 avoidance, 0 neither, NA not testable. Used for Fig. S3C and by
+attraction, −1 avoidance, 0 neither, NA not testable. Used for Fig. S3c and by
 15-tcells_neighbourhood.
 
 ```{r nb-setup, message=FALSE, warning=FALSE}

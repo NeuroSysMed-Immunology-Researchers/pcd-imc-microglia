@@ -9,7 +9,7 @@ knitr::opts_knit$set(root.dir = .root)
 ```
 
 Microglial objects per mm² of tissue within ±25 µm of the Purkinje cell layer (PCL) vs 25–150 µm
-from it (log2 ratio), and the largest cluster within ±25 µm, per patient (Results, Fig. 3E). Needs
+from it (log2 ratio), and the largest cluster within ±25 µm, per patient (Results, Fig. 3e). Needs
 `spe.rds` and `tissue_pixels.rds` from 08-purkinje_border.
 
 ```{r pnp-setup, message=FALSE, warning=FALSE}

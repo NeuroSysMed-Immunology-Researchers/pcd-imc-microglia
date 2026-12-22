@@ -9,10 +9,10 @@ knitr::opts_knit$set(root.dir = .root)
 
 Builds Figure 1 (`output/figures/Fig1.pdf`).
 
-- **A** IMC workflow schematic (`data/figure_images/Fig1A/Figure1A_workflow.png`)
-- **B** UMAP by group, **C** UMAP by cluster
-- **D** z-scored mean marker expression per cluster, grouped by family
-- **E** two example objects (C4, C14): 6 markers and an overlay
+- **a** IMC workflow schematic (`data/figure_images/Fig1A/Figure1A_workflow.png`)
+- **b** UMAP by group, **c** UMAP by cluster
+- **d** z-scored mean marker expression per cluster, grouped by family
+- **e** two example objects (C4, C14): 6 markers and an overlay
 
 ```{r fig1-setup, message=FALSE, warning=FALSE}
 suppressPackageStartupMessages({
@@ -25,7 +25,7 @@ masks <- readRDS("output/masks.rds")
 ```
 
 ```{r fig1-E-tiles, message=FALSE, warning=FALSE}
-# ---- Panel E: one tile per marker and an overlay, 50 µm around each object -----------
+# ---- Panel e: one tile per marker and an overlay, 50 µm around each object -----------
 cells <- data.frame(title = c("C4", "C14"),
                     id    = c("TMA3 13092025_004", "TMA1_014"),
                     obj   = c(282L, 382L))
@@ -83,14 +83,14 @@ pCells <- plot_grid(plotlist = lapply(seq_len(nrow(cells)), cell_row), ncol = 1)
 ```
 
 ```{r fig1-AD, fig.width=12, fig.height=15.5, message=FALSE, warning=FALSE}
-# ---- Panels A-D ----
+# ---- Panels a-d ----
 stopifnot("UMAP" %in% reducedDimNames(spe))
 
 ct_cols  <- metadata(spe)$color_vectors$cluster_celltype
 grp_cols <- metadata(spe)$color_vectors$Group_ID
 clev     <- c(paste0("C", 1:15), paste0("CX", 1:3))
 
-# (A) IMC workflow schematic
+# (a) IMC workflow schematic
 wf <- "data/figure_images/Fig1A/Figure1A_workflow.png"
 stopifnot(file.exists(wf))
 pWork <- cowplot::ggdraw() + cowplot::draw_image(wf)
@@ -105,21 +105,21 @@ umap_theme <- theme_classic(base_size = 10) +
         plot.title = element_text(face = "plain", size = 11),
         legend.key.height = unit(3, "mm"))
 
-# (B) UMAP by group
+# (b) UMAP by group
 pGroup <- ggplot(umap_df, aes(UMAP1, UMAP2, colour = group)) +
   geom_point(size = 0.3, alpha = 0.6) +
   scale_colour_manual(values = grp_cols, name = "Group") +
   guides(colour = guide_legend(override.aes = list(size = 2.4, alpha = 1))) +
   coord_equal() + umap_theme + ggtitle("Control vs PCD")
 
-# (C) UMAP by cluster
+# (c) UMAP by cluster
 pClust <- ggplot(umap_df, aes(UMAP1, UMAP2, colour = cluster)) +
   geom_point(size = 0.3, alpha = 0.7) +
   scale_colour_manual(values = ct_cols, name = "Cluster", drop = FALSE) +
   guides(colour = guide_legend(override.aes = list(size = 2.4, alpha = 1), ncol = 1)) +
   coord_equal() + umap_theme + ggtitle("Clusters")
 
-# (D) mean clipped expression per cluster, z-scored across C1-C15
+# (d) mean clipped expression per cluster, z-scored across C1-C15
 feat <- rownames(spe)[rowData(spe)$micmac]
 cl_mean <- aggregateAcrossCells(as(spe, "SingleCellExperiment"),
              ids = spe$cluster_celltype, statistics = "mean",
@@ -183,11 +183,11 @@ pHeat <- wrap_elements(grid.grabExpr(draw(ht)))
 # ---- Assemble ----
 figure1 <- pWork / (pGroup | pClust) / pHeat / pCells +
   plot_layout(heights = c(1.15, 1, 1.2, 0.9)) +
-  plot_annotation(tag_levels = "A") &
+  plot_annotation(tag_levels = "a") &
   theme(plot.tag = element_text(size = 18, face = "bold", family = ""))
 figure1
 ```
 
 ```{r fig1-save, eval = isTRUE(getOption("imc.save_figures"))}
-ggsave("output/figures/Fig1.pdf", figure1, width = 12, height = 15.5)
+ggsave("output/figures/Fig1.pdf", figure1, width = 12, height = 15.5, device = cairo_pdf)
 ```

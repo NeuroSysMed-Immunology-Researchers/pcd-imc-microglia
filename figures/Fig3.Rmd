@@ -10,13 +10,13 @@ knitr::opts_knit$set(root.dir = .root)
 Builds Figure 3 (`output/figures/Fig3.pdf`) from the outputs of 04-cerebellar_layers and
 08-purkinje_border and the H&E images in `data/figure_images/Fig3G/`.
 
-- **A** two example ROIs (Ctrl_3, PCD_1): objects coloured by layer, masks coloured by cluster
-- **B** microglial density per layer, Control vs PCD, Cliff's δ per layer
-- **C** layer distribution of each cluster (Marimekko, density-normalised)
-- **D** layer enrichment per cluster (log2 observed/expected)
-- **E** cluster density along the signed distance to the Purkinje cell layer
-- **F** per-patient enrichment within ±25 µm of the Purkinje cell layer
-- **G** H&E of the Purkinje cell layer (Ctrl_3, PCD_1, PCD_4)
+- **a** two example ROIs (Ctrl_3, PCD_1): objects coloured by layer, masks coloured by cluster
+- **b** microglial density per layer, Control vs PCD, Cliff's δ per layer
+- **c** layer distribution of each cluster (Marimekko, density-normalised)
+- **d** layer enrichment per cluster (log2 observed/expected)
+- **e** cluster density along the signed distance to the Purkinje cell layer
+- **f** per-patient enrichment within ±25 µm of the Purkinje cell layer
+- **g** H&E of the Purkinje cell layer (Ctrl_3, PCD_1, PCD_4)
 
 ```{r fig3-setup, message=FALSE, warning=FALSE}
 library(SpatialExperiment); library(cytomapper); library(cowplot)
@@ -37,7 +37,7 @@ region_cols <- metadata(spe)$color_vectors$region
 pat_cols    <- metadata(spe)$color_vectors$Patient_ID
 ```
 
-## Panel A: representative ROIs
+## Panel a: representative ROIs
 
 ```{r fig3A, fig.width=11, fig.height=10, message=FALSE, warning=FALSE}
 ids <- c("TMA1_002", "TMA1_017")   # Ctrl_3, PCD_1
@@ -107,7 +107,7 @@ panelA <- cowplot::plot_grid(images, legends_box, nrow = 1, rel_widths = c(1, 0.
 panelA
 ```
 
-## Panel B: microglial density per layer
+## Panel b: microglial density per layer
 
 ```{r fig3B, fig.width=6, fig.height=3.6, message=FALSE, warning=FALSE}
 area_pl <- la %>% filter(region %in% layers) %>%
@@ -140,7 +140,7 @@ dens_pl |> group_by(Group, Patient_ID) |> summarise(d = sum(n) / sum(area), .gro
   knitr::kable(caption = "Objects / mm² over all layers, median of patients.")
 ```
 
-## Panel C: layer distribution of each cluster
+## Panel c: layer distribution of each cluster
 
 ```{r fig3C, fig.width=12, fig.height=8, message=FALSE, warning=FALSE}
 samp_grp <- distinct(cd, sample_id, Group_ID)
@@ -181,7 +181,7 @@ panelC <- cowplot::plot_grid(ylab_C, body_C, nrow = 1, rel_widths = c(0.035, 1))
 panelC
 ```
 
-## Panel D: layer enrichment per cluster
+## Panel d: layer enrichment per cluster
 
 Expected counts come from each group's cluster and layer totals.
 
@@ -209,7 +209,7 @@ panelD <- ggplot(enr, aes(region, cluster_celltype, fill = log2OE)) +
 panelD
 ```
 
-## Panel E: cluster density along the distance to the Purkinje cell layer
+## Panel e: cluster density along the distance to the Purkinje cell layer
 
 Tissue-normalised, smoothed densities from 08-purkinje_border.
 
@@ -231,7 +231,7 @@ panelE <- nd |>
 panelE
 ```
 
-## Panel F: near-PCL enrichment per patient
+## Panel f: near-PCL enrichment per patient
 
 Cluster labels are permuted within each ROI (1,000 times, two-sided), with Benjamini-Hochberg
 correction across all patient × cluster tests. The table gives the clusters reported in the Results.
@@ -295,7 +295,7 @@ knitr::kable(enrP %>% filter(cluster %in% c("C1", "C3", "C9", "C14")) %>% arrang
              digits = 3, caption = "Near-PCL enrichment per patient: C1, C3, C9 and C14.")
 ```
 
-## Panel G: H&E of the Purkinje cell layer
+## Panel g: H&E of the Purkinje cell layer
 
 The image files carry the layer labels, arrows and scale bars.
 
@@ -321,7 +321,7 @@ he_row <- cowplot::plot_grid(
   make_he(he_imgs["PCD_4"],  "PCD_4 (17 yr)"),
   nrow = 1)
 
-# blank strip on top for the G label, so the images align with the bottom of panel F
+# blank strip on top for the g label, so the images align with the bottom of panel f
 panelG <- cowplot::plot_grid(NULL, he_row, ncol = 1, rel_heights = c(0.24, 0.76))
 panelG
 ```
@@ -333,20 +333,20 @@ panelG
 top_row <- cowplot::plot_grid(
   panelA, panelB,
   nrow = 1, rel_widths = c(0.6, 0.4),
-  labels = c("A", "B"), label_size = 16, label_x = 0.01, hjust = 0, vjust = 1.3)
+  labels = c("a", "b"), label_size = 16, label_x = 0.01, hjust = 0, vjust = 1.3)
 
 row_CD <- cowplot::plot_grid(
   panelC, panelD, nrow = 1, rel_widths = c(0.72, 0.28),
-  labels = c("C", "D"), label_size = 16, label_x = 0.01, hjust = 0, vjust = 1.3)
+  labels = c("c", "d"), label_size = 16, label_x = 0.01, hjust = 0, vjust = 1.3)
 
 row_FG <- cowplot::plot_grid(
   panelF, panelG, nrow = 1, rel_widths = c(0.38, 0.62),
-  labels = c("F", "G"), label_size = 16, label_x = 0.01, hjust = 0, vjust = 1.3)
+  labels = c("f", "g"), label_size = 16, label_x = 0.01, hjust = 0, vjust = 1.3)
 
 figure3 <- cowplot::plot_grid(
   top_row, row_CD, panelE, row_FG,
   ncol = 1, rel_heights = c(1.2, 1.1, 0.6, 0.95),
-  labels = c("", "", "E", ""), label_size = 16,
+  labels = c("", "", "e", ""), label_size = 16,
   label_x = 0.01, hjust = 0, vjust = 1.3)
 figure3
 ```

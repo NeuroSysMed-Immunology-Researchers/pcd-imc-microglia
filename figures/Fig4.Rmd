@@ -9,10 +9,10 @@ knitr::opts_knit$set(root.dir = .root)
 
 Builds Figure 4 (`output/figures/Fig4.pdf`) from `output/spe.rds` and `output/layer_areas.rds`.
 
-- **A** mean ferritin-L, IBA1 and CD68 per cluster (z-scored across clusters); C9 and C14 boxed
-- **B** ferritin-L per object in C9 vs C14, all patients pooled
-- **C** C9 and C14 density per patient (objects per mm² of annotated tissue), Cliff's δ PCD vs Control
-- **D** C14 as % of ferritin-L+ objects (C9 + C14) per patient
+- **a** mean ferritin-L, IBA1 and CD68 per cluster (z-scored across clusters); C9 and C14 boxed
+- **b** ferritin-L per object in C9 vs C14, all patients pooled
+- **c** C9 and C14 density per patient (objects per mm² of annotated tissue), Cliff's δ PCD vs Control
+- **d** C14 as % of ferritin-L+ objects (C9 + C14) per patient
 
 ```{r fig4-setup, message=FALSE, warning=FALSE}
 suppressPackageStartupMessages({
@@ -37,7 +37,7 @@ ctc      <- metadata(spe)$color_vectors$cluster_celltype
 fc_cols  <- c(C9 = unname(ctc[["C9"]]), C14 = unname(ctc[["C14"]]))
 ```
 
-## Panel A: ferritin-L, IBA1 and CD68 per cluster
+## Panel a: ferritin-L, IBA1 and CD68 per cluster
 
 ```{r fig4A, fig.width=4.5, fig.height=6, message=FALSE, warning=FALSE}
 markersA <- c(`Ferritin-L` = ferritin_marker,
@@ -66,7 +66,7 @@ pA <- ggplot(profA, aes(marker, cluster, fill = z)) +
 pA
 ```
 
-## Panel B: ferritin-L per object
+## Panel b: ferritin-L per object
 
 ```{r fig4B, fig.width=5, fig.height=4.5, message=FALSE, warning=FALSE}
 ferr_df <- data.frame(cluster = as.character(spe$cluster_celltype),
@@ -89,7 +89,7 @@ pB <- ggplot(ferr_df, aes(cluster, ferr, fill = cluster)) +
 pB
 ```
 
-## Panel C: C9 and C14 density per patient
+## Panel c: C9 and C14 density per patient
 
 Area is the annotated tissue per patient (molecular + granular + white matter).
 
@@ -136,7 +136,7 @@ knitr::kable(wide, digits = 1, caption = sprintf(
   fmt_d(d_all[1]), fmt_d(d_all[2]), fmt_d(d_all[3])))
 ```
 
-## Panel D: C14 share of ferritin-L+ objects
+## Panel d: C14 share of ferritin-L+ objects
 
 ```{r fig4D, fig.width=4, fig.height=4.5, message=FALSE, warning=FALSE}
 share <- cd %>%
@@ -165,7 +165,7 @@ pD
 figure4 <- (pA | patchwork::wrap_elements(pB)) /
            (patchwork::wrap_elements(pC) | patchwork::wrap_elements(pD)) +
   plot_layout(heights = c(1.15, 0.85)) +
-  plot_annotation(tag_levels = "A") &
+  plot_annotation(tag_levels = "a") &
   theme(plot.tag = element_text(size = 14, face = "bold"))
 figure4[[2]] <- figure4[[2]] + plot_layout(widths = c(0.62, 0.38))
 figure4

@@ -123,7 +123,7 @@ if (length(robust$lost)) robust$lost else "C4, C8, C9 and C14 are found in every
 ## 99th-percentile clipping
 
 Each `micmac` marker is capped at its 99th percentile (assay `exprs_clip99`, used for the cluster
-means and Fig. 1D).
+means and Fig. 1d).
 
 ```{r clip99}
 feat <- rownames(spe)[rowData(spe)$micmac]

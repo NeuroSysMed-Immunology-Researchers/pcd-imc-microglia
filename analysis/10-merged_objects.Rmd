@@ -53,7 +53,7 @@ mg_obj <- spe$cluster_celltype %in% incl
 cat(sprintf("Microglial objects with >= 2 nuclei: %.1f%%\n", 100 * mean(spe$n_nuclei[mg_obj] >= 2)))
 ```
 
-## Merge rate per cluster (Fig. S2A)
+## Merge rate per cluster (Fig. S2a)
 
 ```{r qc-per-cluster}
 qc <- as.data.frame(colData(spe)) |>

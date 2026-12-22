@@ -11,9 +11,9 @@ Builds Figure S3 (`output/figures/FigS3.pdf`) from `output/vessel_forest.rds` an
 `output/vessel_patient_rate.rds` (06-vessel_proximity) and `output/neighbourhood_inter.rds`
 (05-neighbourhood_interactions).
 
-- **A** near-vessel enrichment per cluster against the per-ROI and ROI × layer nulls
-- **B** % of C3 objects within 20 µm of a vessel per patient, Control vs PCD
-- **C** mean pairwise interaction score over ROIs for every pair of microglial clusters
+- **a** near-vessel enrichment per cluster against the per-ROI and ROI × layer nulls
+- **b** % of C3 objects within 20 µm of a vessel per patient, Control vs PCD
+- **c** mean pairwise interaction score over ROIs for every pair of microglial clusters
 
 ```{r figS3-setup, include=FALSE}
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
@@ -23,7 +23,7 @@ incl <- paste0("C", 1:15)   # microglial clusters
 pad  <- theme(plot.margin = margin(t = 24, r = 6, b = 6, l = 6))   # room for the panel letter
 ```
 
-## Panel A: vessel proximity
+## Panel a: vessel proximity
 
 ```{r figS3A, fig.width=7, fig.height=5}
 fe <- readRDS("output/vessel_forest.rds")
@@ -52,7 +52,7 @@ panelA <- panelA +
 panelA
 ```
 
-## Panel B: C3 near vessels, Control vs PCD
+## Panel b: C3 near vessels, Control vs PCD
 
 ```{r figS3B, fig.width=5, fig.height=4}
 pp <- readRDS("output/vessel_patient_rate.rds") |> filter(cluster_celltype == "C3")
@@ -66,7 +66,7 @@ panelB <- ggplot(pp, aes(grp, rate)) +
 panelB
 ```
 
-## Panel C: pairwise neighbourhood interactions
+## Panel c: pairwise neighbourhood interactions
 
 Per ROI, a pair scores +1 (attraction), −1 (avoidance) or 0. Dots mark pairs with
 |mean| ≥ 0.5 over ≥ 3 ROIs.
@@ -96,9 +96,9 @@ panelC
 
 ```{r figS3, fig.width=12, fig.height=11}
 top   <- cowplot::plot_grid(panelA, panelB, nrow = 1, rel_widths = c(0.6, 0.4),
-                            labels = c("A", "B"), label_size = 16)
+                            labels = c("a", "b"), label_size = 16)
 figS3 <- cowplot::plot_grid(top, panelC, ncol = 1, rel_heights = c(0.75, 1),
-                            labels = c("", "C"), label_size = 16)
+                            labels = c("", "c"), label_size = 16)
 figS3
 ```
 

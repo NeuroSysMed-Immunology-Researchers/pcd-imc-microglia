@@ -122,7 +122,7 @@ ggplot(as.data.frame(colData(spe)), aes(area)) +
 
 ## UMAP and t-SNE
 
-On the `micmac` markers (Fig. 1B and C).
+On the `micmac` markers (Fig. 1b and c).
 
 ```{r dimred, message=FALSE}
 set.seed(260217)

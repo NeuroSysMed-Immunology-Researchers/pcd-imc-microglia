@@ -9,7 +9,7 @@ knitr::opts_knit$set(root.dir = .root)
 ```
 
 CD8⁺ cells per mm² of annotated tissue on whole IHC sections (QuPath measurement export, one
-annotation per section), Control vs PCD. Fig. S4A.
+annotation per section), Control vs PCD. Fig. S4a.
 
 ```{r ihc-setup, include=FALSE}
 knitr::opts_chunk$set(message = FALSE, warning = FALSE, fig.width = 5, fig.height = 4.5)
@@ -53,5 +53,5 @@ pA <- ggplot(dat, aes(Group_ID, density)) +
 pA
 
 dir.create("output/tcells", showWarnings = FALSE, recursive = TRUE)
-saveRDS(list(pA = pA), "output/tcells/tcell_fig_panels.rds")   # -> FigS4A
+saveRDS(list(pA = pA), "output/tcells/tcell_fig_panels.rds")   # -> FigS4a
 ```
