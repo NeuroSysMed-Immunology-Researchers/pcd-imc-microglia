@@ -1,0 +1,75 @@
+# Neighbourhood interactions
+
+```{r project-root-05-neighbourhood_interactions, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Label-permutation test on the 10-nearest-neighbour graph of each ROI, as in the "classic" method
+of `imcRtools::testInteractions`: cluster labels are shuffled 1,000 times per ROI. `sigval`: +1
+attraction, −1 avoidance, 0 neither, NA not testable. Used for Fig. S3C and by
+15-tcells_neighbourhood.
+
+```{r nb-setup, message=FALSE, warning=FALSE}
+library(imcRtools); library(SpatialExperiment); library(dplyr)
+spe <- readRDS("output/spe.rds")
+
+# each object's 10 nearest neighbours within its ROI
+spe <- buildSpatialGraph(spe, img_id = "sample_id", type = "knn", k = 10)
+
+# edge list (edges stay within one ROI)
+cp  <- colPair(spe, "knn_interaction_graph")
+ef  <- S4Vectors::from(cp)
+et  <- S4Vectors::to(cp)
+lab <- as.character(colData(spe)$cluster_celltype)
+smp <- as.character(colData(spe)$sample_id)
+L   <- sort(unique(lab)); nL <- length(L)
+
+# permutation test for every ordered pair of clusters in one ROI
+core_sigval <- function(core, B = 1000) {
+  ci  <- which(smp == core)              # objects in this ROI
+  eix <- which(smp[ef] == core)          # edges in this ROI
+  if (!length(eix) || !length(ci)) return(NULL)
+  f <- ef[eix]; t <- et[eix]
+  lc <- tabulate(as.integer(factor(lab[ci], levels = L)), nbins = nL)  # label counts
+
+  count_vec <- function(fl, tl) {        # nL^2 edge counts for a label assignment
+    fi <- as.integer(factor(fl[f], levels = L))
+    ti <- as.integer(factor(tl[t], levels = L))
+    tabulate((fi - 1L) * nL + ti, nbins = nL * nL)
+  }
+  obs  <- count_vec(lab, lab)
+  null <- vapply(seq_len(B), function(b) {
+    pl <- lab; pl[ci] <- sample(lab[ci]); count_vec(pl, pl)
+  }, numeric(nL * nL))                    # nL^2 x B
+
+  ge <- rowSums(null >= obs); le <- rowSums(null <= obs)
+  p_gt <- (1 + ge) / (B + 1); p_lt <- (1 + le) / (B + 1)
+  sig  <- ifelse(p_gt <= 0.05, 1L, ifelse(p_lt <= 0.05, -1L, 0L))
+
+  grid <- data.frame(from_i = rep(seq_len(nL), each = nL),
+                     to_i   = rep(seq_len(nL), times = nL))
+  testable <- lc[grid$from_i] > 0 & lc[grid$to_i] > 0 &
+    !(grid$from_i == grid$to_i & lc[grid$from_i] < 2)
+  sig[!testable] <- NA_integer_
+
+  data.frame(group_by   = core,
+             from_label = L[grid$from_i],
+             to_label   = L[grid$to_i],
+             sigval     = sig,
+             stringsAsFactors = FALSE)
+}
+
+set.seed(1)
+inter <- do.call(rbind, lapply(unique(smp), core_sigval))
+
+# group and patient of each ROI
+core_grp <- as.data.frame(colData(spe)[, c("sample_id", "Group_ID", "Patient_ID")]) |>
+  distinct(sample_id, Group_ID, Patient_ID)
+inter <- left_join(inter, core_grp, by = c("group_by" = "sample_id"))
+
+saveRDS(inter, "output/neighbourhood_inter.rds")   # read by figures/FigS3.Rmd and 15-tcells_neighbourhood
+```

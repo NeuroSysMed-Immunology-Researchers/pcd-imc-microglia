@@ -1,0 +1,203 @@
+# Figure S2: segmentation quality and object morphology
+
+```{r project-root-FigS2, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj).
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Builds Figure S2 (`output/figures/FigS2.pdf`) from `output/seg_qc.rds` (10-merged_objects),
+`output/morph_cells.rds` (09-object_morphology), `output/layer_areas.rds`, the masks and the
+fixed images in `data/figure_images/FigS2/`.
+
+- **A** % of objects with ≥ 2 whole nuclei per cluster
+- **B** nuclei per object, mean ± SD object area above each bar
+- **C** one large C15 object in PCD_1: mask, DNA and markers
+- **D** morphology per cluster (objects with < 2 whole nuclei)
+- **E** objects per mm² of grey matter per patient, stacked by morphology
+
+```{r figS2-setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
+library(dplyr); library(ggplot2); library(cowplot); library(tiff); library(SpatialExperiment)
+source("R/stats.R")
+qcd  <- readRDS("output/seg_qc.rds")
+spe  <- readRDS("output/spe.rds")
+mc   <- readRDS("output/morph_cells.rds")
+incl <- paste0("C", 1:15)   # microglial clusters
+merged_lab <- "merged (≥2 nuclei)"
+```
+
+```{r figS2A}
+# (A) % of objects with >= 2 whole nuclei, per cluster
+qc <- qcd$qc |> mutate(cluster_celltype = factor(as.character(cluster_celltype), levels = incl))
+pA <- ggplot(qc, aes(cluster_celltype, pct_multi)) +
+  geom_col(fill = "#4C9BD4") +
+  labs(x = "Cluster", y = "% objects with ≥2 nuclei") +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+```{r figS2B}
+# (B) whole nuclei per object; 'partial' = overlaps a nucleus but holds < 50 % of any nucleus
+po_b <- qcd$per_object |> filter(cluster %in% incl)
+ov_ids <- unlist(lapply(unique(as.character(po_b$sample_id)), function(s) {
+  cm <- round(readTIFF(file.path("data/steinbock/masks", paste0(s, ".tiff")), as.is = TRUE))
+  nm <- round(readTIFF(file.path("data/nuclear_masks",   paste0(s, ".tiff")), as.is = TRUE))
+  paste(s, unique(cm[cm > 0 & nm > 0]))
+}))
+po_b$any_overlap <- paste(po_b$sample_id, po_b$ObjectNumber) %in% ov_ids
+po_b$nuc_cat <- factor(ifelse(po_b$n_nuclei >= 1, as.character(pmin(po_b$n_nuclei, 5L)),
+                              ifelse(po_b$any_overlap, "partial", "none")),
+                       levels = c("none", "partial", "1", "2", "3", "4", "5"))
+dc <- po_b |> group_by(nuc_cat) |>
+  summarise(n = n(), mean_area = mean(area), sd_area = sd(area), .groups = "drop")
+xl <- c("none", "partial", "1", "2", "3", "4", "5+"); stopifnot(nrow(dc) == length(xl))
+pB <- ggplot(dc, aes(nuc_cat, n)) +
+  geom_col(fill = "#4C9BD4") +
+  geom_text(aes(label = sprintf("%.0f\n±%.0f", mean_area, sd_area)),
+            vjust = -0.25, size = 2.4, lineheight = 0.9) +
+  scale_x_discrete(labels = xl) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.2))) +
+  labs(x = "Nuclei per object", y = "Objects") +
+  theme_minimal(base_size = 11)
+```
+
+```{r figS2C}
+# (C) 91 x 91 µm crop centred on the largest C15 object in TMA1_017 (PCD_1)
+sid <- "TMA1_017"
+cm <- round(readTIFF(file.path("data/steinbock/masks", paste0(sid, ".tiff")), as.is = TRUE))
+nm <- round(readTIFF(file.path("data/nuclear_masks",   paste0(sid, ".tiff")), as.is = TRUE))
+po <- qcd$per_object |> filter(sample_id == sid, cluster == "C15")
+target <- po$ObjectNumber[which.max(po$area)]
+wh <- which(cm == target, arr.ind = TRUE)
+cx <- round(mean(wh[,1])); cy <- round(mean(wh[,2])); W <- 45
+xr <- pmax(1, cx-W):pmin(nrow(cm), cx+W); yr <- pmax(1, cy-W):pmin(ncol(cm), cy+W)
+nx <- length(xr); ny <- length(yr)
+cmc <- cm[xr, yr]; nmc <- nm[xr, yr]
+
+# fixed IMC composites on the same pixel grid as the masks
+mk <- readTIFF("data/figure_images/FigS2/PCD_1_2_markers.tiff")
+dn <- readTIFF("data/figure_images/FigS2/PCD_1_2_DNA.tiff")
+ras_mk <- as.raster(mk[xr, yr, 1:3]); ras_dn <- as.raster(dn[xr, yr, 1:3])
+
+# mask crop: the C15 object in its cluster colour, other objects grey
+c15 <- col2rgb(metadata(spe)$color_vectors$cluster_celltype[["C15"]])[, 1] / 255
+mr <- array(0, dim = c(nx, ny, 3))
+tgt <- cmc == target; oth <- cmc > 0 & !tgt
+for (k in 1:3) { mr[,,k][tgt] <- c15[k]; mr[,,k][oth] <- 0.55 }
+ras_mask <- as.raster(mr)
+
+# whole nuclei of the object (>= 50 % of the nucleus inside it, on the full masks)
+ids_in <- as.integer(names(table(nm[cm == target]))); ids_in <- ids_in[ids_in > 0]
+frac   <- vapply(ids_in, function(id) sum(nm == id & cm == target) / sum(nm == id), numeric(1))
+whole  <- ids_in[frac >= 0.5]
+cent <- do.call(rbind, lapply(whole, function(id) {
+  w <- which(nmc == id & cmc == target, arr.ind = TRUE)
+  if (nrow(w)) data.frame(ay = mean(w[,2]), ax = mean(w[,1])) else NULL
+}))
+
+# cropped image with a 20 µm scale bar; optional arrows to the nuclei
+img_panel <- function(ras, title, arrows = FALSE) {
+  p <- ggplot() + annotation_raster(ras, 0, ny, 0, nx) +
+    coord_fixed(xlim = c(0, ny), ylim = c(0, nx), expand = FALSE) +
+    theme_void() + ggtitle(title) +
+    theme(plot.title = element_text(size = 11, hjust = 0.5)) +
+    annotate("segment", x = 5, xend = 25, y = 5, yend = 5, colour = "white", linewidth = 1.2) +
+    annotate("text", x = 15, y = 9, label = "20 µm", colour = "white", size = 3.6)
+  if (arrows && !is.null(cent) && nrow(cent) > 0)
+    p <- p + annotate("segment",
+      x = cent$ay + 10, y = (nx - cent$ax) + 10, xend = cent$ay + 2, yend = (nx - cent$ax) + 2,
+      arrow = arrow(length = unit(1.6, "mm")), colour = "white", linewidth = 0.4)
+  p
+}
+pMask <- img_panel(ras_mask, "Segmentation mask")
+pDNA  <- img_panel(ras_dn,   "DNA", arrows = TRUE)
+pMark <- img_panel(ras_mk,   "Markers")
+
+mk_df  <- data.frame(m = factor(c("DNA", "CD68", "Ferritin-L", "HLA-DR"),
+                                levels = c("DNA", "CD68", "Ferritin-L", "HLA-DR")))
+mk_leg <- get_legend(
+  ggplot(mk_df, aes(1, m, colour = m)) + geom_point(size = 4) +
+    scale_colour_manual(values = c("DNA" = "#00008B", "CD68" = "red",
+                                   "Ferritin-L" = "magenta", "HLA-DR" = "#7CFC00"), name = NULL) +
+    theme_void(base_size = 11) + theme(legend.position = "right"))
+
+pC <- cowplot::plot_grid(cowplot::plot_grid(pMask, pDNA, pMark, nrow = 1),
+                         mk_leg, nrow = 1, rel_widths = c(1, 0.13))
+```
+
+```{r figS2D}
+# (D) morphology per cluster, objects with < 2 whole nuclei
+key <- function(s, o) paste(as.character(s), as.integer(o))
+nn  <- setNames(qcd$per_object$n_nuclei, key(qcd$per_object$sample_id, qcd$per_object$ObjectNumber))
+mc$n_nuclei <- nn[key(mc$sample_id, mc$ObjectNumber)]
+morpho_levels <- c("process/fragment", "anucleate large",
+                   "nucleate ramified", "nucleate intermediate", "nucleate compact")
+morpho_cols <- c("process/fragment" = "#BBBBBB", "anucleate large" = "#E69F00",
+                 "nucleate ramified" = "#009E73", "nucleate intermediate" = "#56B4E9",
+                 "nucleate compact" = "#0072B2")
+pD <- mc |> filter(is.na(n_nuclei) | n_nuclei < 2, cluster_celltype %in% incl) |>
+  dplyr::count(cluster_celltype, morpho) |>
+  group_by(cluster_celltype) |> mutate(frac = n / sum(n)) |> ungroup() |>
+  mutate(cluster_celltype = factor(as.character(cluster_celltype), levels = incl),
+         morpho = factor(morpho, levels = morpho_levels)) |>
+  ggplot(aes(cluster_celltype, frac, fill = morpho)) + geom_col(width = 0.85) +
+  scale_fill_manual(values = morpho_cols, name = "Morphology") +
+  scale_y_continuous(labels = scales::percent, expand = c(0, 0)) +
+  labs(x = "Cluster", y = "Within-cluster fraction") +
+  theme_minimal(base_size = 11) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+```{r figS2E}
+# (E) objects per mm² of grey matter per patient; objects with >= 2 whole nuclei form their
+# own "merged" segment, so the shape categories hold the same objects as panel D
+pats  <- c(paste0("Ctrl_", 1:3), paste0("PCD_", 1:4))
+la_gm <- readRDS("output/layer_areas.rds") |> filter(region %in% c("molecular", "granular"))
+cdP <- as.data.frame(colData(spe)) |>
+  transmute(sample_id = as.character(sample_id), ObjectNumber = as.numeric(ObjectNumber),
+            Patient_ID = as.character(Patient_ID), region = as.character(region),
+            cl = as.character(cluster_celltype))
+areaP <- la_gm |> inner_join(distinct(cdP, sample_id, Patient_ID), by = "sample_id") |>
+  group_by(Patient_ID) |> summarise(area = sum(area_mm2), .groups = "drop")
+morphP <- mc |>
+  transmute(sample_id = as.character(sample_id), ObjectNumber = as.numeric(ObjectNumber),
+            morpho = ifelse(!is.na(n_nuclei) & n_nuclei >= 2, merged_lab, as.character(morpho))) |>
+  inner_join(cdP, by = c("sample_id", "ObjectNumber")) |>
+  filter(cl %in% incl, region %in% c("molecular", "granular"), sample_id %in% la_gm$sample_id) |>
+  dplyr::count(Patient_ID, morpho) |> left_join(areaP, by = "Patient_ID") |>
+  mutate(dens = n / area, Patient_ID = factor(Patient_ID, levels = pats))
+pE <- morphP |> mutate(morpho = factor(morpho, levels = c(merged_lab, morpho_levels))) |>
+  ggplot(aes(Patient_ID, dens, fill = morpho)) + geom_col(width = 0.8) +
+  scale_fill_manual(values = c(setNames("#7F3C8D", merged_lab), morpho_cols), name = "Morphology") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.05))) +
+  labs(x = NULL, y = "Objects / mm² (grey matter)") +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), panel.grid.major.x = element_blank())
+
+# Results: anucleate and nucleate (incl. merged) objects per mm² of grey matter, Cliff's δ PCD vs Control
+nuc_tab <- morphP |>
+  mutate(type = ifelse(morpho %in% c("process/fragment", "anucleate large"), "anucleate", "nucleate")) |>
+  group_by(Patient_ID, type) |> summarise(dens = sum(dens), .groups = "drop") |>
+  tidyr::pivot_wider(names_from = type, values_from = dens) |> arrange(Patient_ID)
+is_pcd <- grepl("^PCD", nuc_tab$Patient_ID)
+knitr::kable(nuc_tab, digits = 0, caption = sprintf(
+  "Objects / mm² of grey matter. Cliff's δ: anucleate %s, nucleate %s.",
+  fmt_d(cliffs(nuc_tab$anucleate[is_pcd], nuc_tab$anucleate[!is_pcd])),
+  fmt_d(cliffs(nuc_tab$nucleate[is_pcd],  nuc_tab$nucleate[!is_pcd]))))
+```
+
+```{r figS2, fig.width=12, fig.height=13}
+top    <- cowplot::plot_grid(pA, pB, labels = c("A", "B"), label_size = 16, ncol = 2)
+row_DE <- cowplot::plot_grid(pD + theme(legend.position = "none"), pE,
+                             labels = c("D", "E"), label_size = 16, ncol = 2,
+                             rel_widths = c(1, 1.15), align = "h", axis = "b")
+figS2 <- cowplot::plot_grid(top, pC, row_DE, ncol = 1,
+                            rel_heights = c(1, 0.7, 0.9),
+                            labels = c("", "C", ""), label_size = 16)
+figS2
+```
+
+```{r figS2-save, eval = isTRUE(getOption("imc.save_figures"))}
+ggsave("output/figures/FigS2.pdf", figS2, width = 9, height = 11.5, device = cairo_pdf)
+```

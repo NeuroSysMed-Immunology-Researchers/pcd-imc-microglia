@@ -1,0 +1,97 @@
+# Group composition: PERMANOVA and ROI pooling
+
+```{r project-root-07-group_composition, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+## Setup
+
+```{r comp-libs, message=FALSE, warning=FALSE}
+library(SpatialExperiment)
+library(dplyr)
+library(tidyr)
+library(vegan)
+```
+
+```{r comp-load, message=FALSE}
+spe <- readRDS("output/spe.rds")
+source("R/layer_setup.R")      # cluster order
+stopifnot("Group3" %in% colnames(colData(spe)))   # from 04-cerebellar_layers
+
+spe$cluster_celltype <- factor(as.character(spe$cluster_celltype), levels = cluster_order)
+mg <- as.data.frame(colData(spe)) %>%
+  filter(!as.character(cluster_celltype) %in% mg_excluded)   # 15 microglial clusters
+```
+
+## Patient-level cluster profiles
+
+Each patient's fractions of the 15 microglial clusters.
+
+```{r patient-profiles, message=FALSE}
+patient_wide <- mg %>%
+  dplyr::count(Patient_ID, Group_ID, Group3, cluster_celltype) %>%
+  group_by(Patient_ID) %>%
+  mutate(fraction = n / sum(n)) %>%
+  ungroup() %>%
+  pivot_wider(id_cols     = c(Patient_ID, Group_ID, Group3),
+              names_from  = cluster_celltype,
+              values_from = fraction,
+              values_fill = 0) %>%
+  arrange(Group3, Patient_ID)
+
+patient_meta <- patient_wide %>% dplyr::select(Patient_ID, Group_ID, Group3)
+profiles <- patient_wide %>%
+  dplyr::select(-Patient_ID, -Group_ID, -Group3) %>%
+  as.matrix()
+rownames(profiles) <- patient_meta$Patient_ID
+```
+
+## PERMANOVA on patient profiles
+
+Euclidean distances between patient profiles, with every label ordering enumerated (exact P). With
+3 vs 4 patients the smallest attainable P is 1/35 = 0.029.
+
+```{r permanova-patients, message=FALSE, warning=FALSE}
+exact_perm <- permute::how(complete = TRUE, maxperm = 1e5)
+
+# Control vs PCD (3 vs 4)
+adonis2(profiles ~ Group_ID, data = patient_meta,
+        method = "euclidean", permutations = exact_perm)
+
+# Control vs PCD_2–4 (3 vs 3)
+keep <- patient_meta$Group3 != "PCD_1"
+adonis2(profiles[keep, ] ~ Group3, data = patient_meta[keep, ],
+        method = "euclidean", permutations = exact_perm)
+```
+
+## Pooling ROIs per patient
+
+PERMANOVA on ROI cluster fractions (Bray–Curtis, 999 permutations) by patient, and the share of
+each cluster's ROI-level variance explained by patient (one-way ANOVA).
+
+```{r roi-pooling, message=FALSE, warning=FALSE}
+roi_frac <- mg %>%
+  dplyr::count(sample_id, Patient_ID, cluster_celltype, name = "n") %>%
+  group_by(sample_id) %>% mutate(frac = n / sum(n)) %>% ungroup() %>%
+  dplyr::select(sample_id, Patient_ID, cluster_celltype, frac) %>%
+  pivot_wider(names_from = cluster_celltype, values_from = frac, values_fill = 0)
+
+roi_meta <- roi_frac[, c("sample_id", "Patient_ID")]
+roi_M    <- as.matrix(roi_frac[, intersect(order_levels, colnames(roi_frac))])
+
+set.seed(1)
+vegan::adonis2(vegan::vegdist(roi_M, method = "bray") ~ Patient_ID,
+               data = roi_meta, permutations = 999)
+
+roi_icc <- do.call(rbind, lapply(colnames(roi_M), function(cl) {
+  a <- summary(aov(frac ~ pid, data = data.frame(frac = roi_M[, cl], pid = roi_meta$Patient_ID)))[[1]]
+  data.frame(cluster = cl,
+             var_explained_by_patient = round(a[["Sum Sq"]][1] / sum(a[["Sum Sq"]]), 2))
+}))
+knitr::kable(roi_icc[order(-roi_icc$var_explained_by_patient), ], row.names = FALSE,
+             caption = "Share of ROI-level variance explained by patient, per cluster.")
+```

@@ -1,0 +1,138 @@
+# Quality control
+
+```{r project-root-02-quality_control, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Adapted from the IMCDataAnalysis workflow of the Bodenmiller group (Windhager et al.,
+Nat Protoc 2023; https://github.com/BodenmillerGroup/IMCDataAnalysis, MIT licence,
+© 2020 BodenmillerGroup).
+
+Cohort age, marker quality at image and object level, the object-size cut-offs, and the UMAP
+and t-SNE embeddings.
+
+```{r read-data-qc, message=FALSE}
+library(SpatialExperiment)
+library(tidyverse)
+library(ggrepel)
+library(EBImage)
+library(mclust)
+library(scater)
+
+spe <- readRDS("output/spe.rds")
+masks <- readRDS("output/masks.rds")
+source("R/load_images.R")      # load_images_subset()
+```
+
+## Age
+
+Age at death per patient and per group.
+
+```{r cohort-age}
+age_tbl <- as.data.frame(colData(spe)) %>%
+  distinct(Patient_ID, Group_ID, age) %>%
+  arrange(Group_ID, Patient_ID)
+knitr::kable(age_tbl, caption = "Age at death per patient")
+
+age_tbl %>%
+  group_by(Group_ID) %>%
+  summarise(n = dplyr::n(), median_age = median(age),
+            min_age = min(age), max_age = max(age), .groups = "drop") %>%
+  knitr::kable(caption = "Age by group")
+```
+
+## Image-level signal-to-noise ratio
+
+Per image and marker, Otsu thresholding splits foreground from background pixels. SNR is mean
+foreground over mean background intensity. TREM2 failed validation (Table S3) and is not used.
+Its high SNR comes from artefacts and hot pixels, not from TREM2⁺ cells.
+
+```{r image-snr, message=FALSE, warning=FALSE}
+cur_snr <- lapply(names(masks), function(x) {
+  img <- load_images_subset(x, spe)[[1]]
+  mat <- apply(img, 3, function(ch) {
+    thres <- otsu(ch, range = c(min(ch), max(ch)), levels = 65536)
+    c(snr = mean(ch[ch > thres]) / mean(ch[ch <= thres]), ps = mean(ch[ch > thres]))
+  })
+  rm(img); gc(verbose = FALSE)
+  t(mat) %>% as.data.frame() %>%
+    mutate(image = x, marker = colnames(mat)) %>%
+    pivot_longer(cols = c(snr, ps))
+})
+cur_snr <- do.call(rbind, cur_snr)
+
+cur_snr %>%
+  group_by(marker, name) %>%
+  summarize(log_mean = log2(mean(value)), .groups = "drop") %>%
+  pivot_wider(names_from = name, values_from = log_mean) %>%
+  ggplot(aes(ps, snr, label = marker)) +
+  geom_point() +
+  geom_label_repel() +
+  theme_minimal(base_size = 15) +
+  labs(x = "Signal intensity [log2]", y = "Signal-to-noise ratio [log2]")
+```
+
+## Object-level signal-to-noise ratio
+
+Per marker, a two-component Gaussian mixture splits objects into positive and negative. SNR is
+the ratio of their mean counts.
+
+```{r cell-snr, message=FALSE, warning=FALSE, results="hide", fig.keep="all"}
+set.seed(220224)
+mat <- sapply(seq_len(nrow(spe)), function(x) {
+  cur_exprs  <- assay(spe, "exprs")[x, ]
+  cur_counts <- assay(spe, "counts")[x, ]
+  cur_model  <- Mclust(cur_exprs, G = 2)
+  mean1 <- mean(cur_counts[cur_model$classification == 1])
+  mean2 <- mean(cur_counts[cur_model$classification == 2])
+  c(snr = max(mean1, mean2) / min(mean1, mean2), ps = max(mean1, mean2))
+})
+
+t(mat) %>% as.data.frame() %>%
+  mutate(marker = rownames(spe)) %>%
+  ggplot(aes(log2(ps), log2(snr), label = marker)) +
+  geom_point() +
+  geom_label_repel() +
+  theme_minimal(base_size = 15) +
+  labs(x = "Signal intensity [log2]", y = "Signal-to-noise ratio [log2]")
+```
+
+## Object-size cut-offs
+
+At 1 µm per pixel, area in pixels is area in µm². Objects below 10 µm² or above 600 µm² are
+removed in 03-clustering, after clustering.
+
+```{r area-distribution, message=FALSE, warning=FALSE, fig.width=8, fig.height=4}
+as.data.frame(colData(spe)) %>%
+  summarise(n = n(), min = min(area), median = median(area), max = max(area),
+            n_under_10 = sum(area < 10), n_over_600 = sum(area > 600)) %>%
+  knitr::kable(caption = "Object area (µm²)")
+
+ggplot(as.data.frame(colData(spe)), aes(area)) +
+  geom_histogram(bins = 80, fill = "grey50", colour = "white") +
+  geom_vline(xintercept = c(10, 600), linetype = "dashed", colour = "grey30") +
+  scale_x_log10() +
+  labs(x = "Object area (µm²)", y = "Objects", subtitle = "Dashed lines: size cut-offs (10 and 600 µm²)") +
+  theme_minimal(base_size = 13)
+```
+
+## UMAP and t-SNE
+
+On the `micmac` markers (Fig. 1B and C).
+
+```{r dimred, message=FALSE}
+set.seed(260217)
+spe <- runUMAP(spe, subset_row = rowData(spe)$micmac, exprs_values = "exprs")
+spe <- runTSNE(spe, subset_row = rowData(spe)$micmac, exprs_values = "exprs")
+```
+
+## Save objects
+
+```{r save-objects-quality-control}
+saveRDS(spe, "output/spe.rds")
+saveRDS(spe, "output/spe_qc.rds")   # all objects, before the size filter; 03-clustering starts here
+```

@@ -1,0 +1,356 @@
+# Figure 3: spatial and layer organisation
+
+```{r project-root-Fig3, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj).
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Builds Figure 3 (`output/figures/Fig3.pdf`) from the outputs of 04-cerebellar_layers and
+08-purkinje_border and the H&E images in `data/figure_images/Fig3G/`.
+
+- **A** two example ROIs (Ctrl_3, PCD_1): objects coloured by layer, masks coloured by cluster
+- **B** microglial density per layer, Control vs PCD, Cliff's δ per layer
+- **C** layer distribution of each cluster (Marimekko, density-normalised)
+- **D** layer enrichment per cluster (log2 observed/expected)
+- **E** cluster density along the signed distance to the Purkinje cell layer
+- **F** per-patient enrichment within ±25 µm of the Purkinje cell layer
+- **G** H&E of the Purkinje cell layer (Ctrl_3, PCD_1, PCD_4)
+
+```{r fig3-setup, message=FALSE, warning=FALSE}
+library(SpatialExperiment); library(cytomapper); library(cowplot)
+library(ggplot2); library(dplyr); library(patchwork); library(ggbeeswarm)
+source("R/stats.R")
+
+spe   <- readRDS("output/spe.rds")
+masks <- readRDS("output/masks.rds")
+la    <- readRDS("output/layer_areas.rds")
+stopifnot(all(c("region", "Group3", "dist_to_PN") %in% colnames(colData(spe))))   # from 04 and 08
+cd    <- as.data.frame(colData(spe))
+
+incl        <- paste0("C", 1:15)                          # microglial clusters
+layers      <- c("molecular", "granular", "whitematter")
+lay_lab     <- c(molecular = "Molecular", granular = "Granular", whitematter = "White matter")
+ct_cols     <- metadata(spe)$color_vectors$cluster_celltype
+region_cols <- metadata(spe)$color_vectors$region
+pat_cols    <- metadata(spe)$color_vectors$Patient_ID
+```
+
+## Panel A: representative ROIs
+
+```{r fig3A, fig.width=11, fig.height=10, message=FALSE, warning=FALSE}
+ids <- c("TMA1_002", "TMA1_017")   # Ctrl_3, PCD_1
+msk <- masks[ids]
+
+# cluster map: CX1-CX3 left uncoloured
+spe_incl <- spe[, as.character(spe$cluster_celltype) %in% incl]
+spe_incl$cluster_celltype <- droplevels(
+  factor(as.character(spe_incl$cluster_celltype), levels = incl))
+
+sbar <- list(length = 250, label = "250 µm", cex = 0.7, lwidth = 3, position = "bottomleft")
+
+pheno <- function(id) plotCells(msk[id], object = spe_incl, cell_id = "ObjectNumber",
+                                img_id = "sample_id", colour_by = "cluster_celltype",
+                                colour = list(cluster_celltype = ct_cols[incl]),
+                                image_title = NULL, scale_bar = sbar, missing_colour = "grey15",
+                                legend = NULL, return_plot = TRUE)$plot
+
+# objects coloured by layer; y is flipped (image rows run downwards) to match the masks
+dots <- function(id) {
+  d <- as.data.frame(spatialCoords(spe[, spe$sample_id == id]))
+  names(d)[1:2] <- c("x", "y")
+  d$region <- spe$region[spe$sample_id == id]
+  W <- max(dim(msk[[id]])[1], d$x); H <- max(dim(msk[[id]])[2], d$y)
+  d$y <- H - d$y
+  ggplot(d, aes(x, y, colour = region)) +
+    geom_point(size = 0.5) +
+    scale_colour_manual(values = region_cols, na.value = "grey75", guide = "none") +
+    coord_fixed(xlim = c(0, W), ylim = c(0, H), expand = FALSE) +
+    theme_void()
+}
+
+# header row, then the layer and cluster rows
+clab <- function(txt) cowplot::ggdraw() + cowplot::draw_label(txt, fontface = "plain", size = 16)
+rlab <- function(txt) cowplot::ggdraw() + cowplot::draw_label(txt, fontface = "plain", size = 14, angle = 90)
+cell <- function(p)   cowplot::ggdraw(p, clip = "on")
+
+rw      <- c(0.08, 1, 1)   # row-label column + two ROI columns
+header  <- cowplot::plot_grid(NULL, clab("Ctrl_3"), clab("PCD_1"), nrow = 1, rel_widths = rw)
+row_lay <- cowplot::plot_grid(rlab("Layers"),   dots(ids[1]),        dots(ids[2]),        nrow = 1, rel_widths = rw)
+row_clu <- cowplot::plot_grid(rlab("Clusters"), cell(pheno(ids[1])), cell(pheno(ids[2])), nrow = 1, rel_widths = rw)
+
+images <- cowplot::plot_grid(header, row_lay, row_clu, ncol = 1,
+                             rel_heights = c(0.09, 1, 1))
+
+# legends
+reg_levels <- intersect(names(region_cols), as.character(unique(spe$region)))
+reg_labs   <- c(lay_lab, unassigned = "Unassigned")
+layer_leg <- cowplot::get_legend(
+  ggplot(data.frame(r = factor(reg_levels, levels = reg_levels)), aes(1, 1, fill = r)) +
+    geom_tile() +
+    scale_fill_manual(values = region_cols[reg_levels],
+                      labels = reg_labs[reg_levels], name = "Layer") +
+    theme_void(base_size = 12) + theme(legend.key.size = unit(5.5, "mm")))
+
+cluster_leg <- cowplot::get_legend(
+  ggplot(data.frame(cl = factor(incl, levels = incl)), aes(1, 1, fill = cl)) +
+    geom_tile() + scale_fill_manual(values = ct_cols[incl], name = "Cluster") +
+    guides(fill = guide_legend(ncol = 2)) + theme_void(base_size = 12) +
+    theme(legend.key.size = unit(5.5, "mm")))
+
+legends_stack <- cowplot::plot_grid(layer_leg, cluster_leg, ncol = 1,
+                                    rel_heights = c(0.3, 1))
+legends_box <- cowplot::ggdraw(legends_stack) +
+  ggplot2::theme(plot.background = ggplot2::element_rect(fill = "white", colour = NA))
+panelA <- cowplot::plot_grid(images, legends_box, nrow = 1, rel_widths = c(1, 0.30))
+panelA
+```
+
+## Panel B: microglial density per layer
+
+```{r fig3B, fig.width=6, fig.height=3.6, message=FALSE, warning=FALSE}
+area_pl <- la %>% filter(region %in% layers) %>%
+  left_join(distinct(cd, sample_id, Patient_ID, Group_ID), by = "sample_id") %>%
+  group_by(Patient_ID, Group_ID, region) %>% summarise(area = sum(area_mm2, na.rm = TRUE), .groups = "drop")
+dens_pl <- cd %>%
+  filter(cluster_celltype %in% incl, region %in% layers) %>%
+  dplyr::count(Patient_ID, Group_ID, region, name = "n") %>%
+  right_join(area_pl, by = c("Patient_ID", "Group_ID", "region")) %>%
+  mutate(n = ifelse(is.na(n), 0, n), density = n / area,
+         Group  = factor(ifelse(Group_ID == "Control", "Control", "PCD"), c("Control", "PCD")),
+         region = factor(region, levels = layers, labels = lay_lab[layers]))
+# Cliff's δ (PCD vs Control) per layer, in the strip labels
+delta_B <- dens_pl |> group_by(region) |>
+  summarise(d = cliffs(density[Group == "PCD"], density[Group == "Control"]), .groups = "drop")
+lab_B <- setNames(sprintf("atop(bold('%s'), delta=='%s')", delta_B$region, fmt_d(delta_B$d)),
+                  as.character(delta_B$region))
+panelB <- ggplot(dens_pl, aes(Group, density)) +
+  stat_summary(fun = median, geom = "crossbar", width = 0.5, linewidth = 0.3, colour = "grey40") +
+  geom_quasirandom(aes(colour = Patient_ID), size = 1.8, alpha = 0.95, width = 0.12) +
+  facet_wrap(~ region, nrow = 1, labeller = as_labeller(lab_B, label_parsed)) +
+  scale_colour_manual(values = pat_cols, name = "Patient") +
+  labs(x = NULL, y = "Objects / mm²") +
+  theme_minimal(base_size = 11) + theme(strip.text = element_text(face = "bold"))
+panelB
+
+# Results: per-patient density over all three layers, median per group
+dens_pl |> group_by(Group, Patient_ID) |> summarise(d = sum(n) / sum(area), .groups = "drop") |>
+  group_by(Group) |> summarise(median_objects_per_mm2 = round(median(d))) |>
+  knitr::kable(caption = "Objects / mm² over all layers, median of patients.")
+```
+
+## Panel C: layer distribution of each cluster
+
+```{r fig3C, fig.width=12, fig.height=8, message=FALSE, warning=FALSE}
+samp_grp <- distinct(cd, sample_id, Group_ID)
+area_gr <- la %>% filter(region %in% layers) %>% inner_join(samp_grp, by = "sample_id") %>%
+  group_by(Group_ID, region) %>% summarise(area = sum(area_mm2, na.rm = TRUE), .groups = "drop")
+cnt <- cd %>% filter(cluster_celltype %in% incl, region %in% layers) %>%
+  mutate(cluster_celltype = factor(as.character(cluster_celltype), levels = incl),
+         region = factor(region, levels = layers)) %>%
+  dplyr::count(Group_ID, cluster_celltype, region, name = "n", .drop = FALSE)
+marim <- function(grp) {
+  cr <- cnt %>% filter(Group_ID == grp) %>% left_join(area_gr, by = c("Group_ID", "region")) %>%
+    group_by(cluster_celltype) %>% mutate(clu_tot = sum(n)) %>% ungroup() %>%
+    filter(clu_tot > 0) %>%                                        # drop empty clusters
+    mutate(dens = n / area) %>% group_by(cluster_celltype) %>% mutate(prop = dens / sum(dens)) %>% ungroup()
+  cl <- cr %>% distinct(cluster_celltype, clu_tot) %>% arrange(cluster_celltype) %>%
+    mutate(xmax = cumsum(clu_tot), xmin = xmax - clu_tot, xmid = (xmin + xmax) / 2)
+  stack_order <- c("whitematter", "granular", "molecular")   # bottom -> top
+  seg <- cr %>% left_join(cl[c("cluster_celltype", "xmin", "xmax")], by = "cluster_celltype") %>%
+    arrange(cluster_celltype, match(as.character(region), stack_order)) %>%
+    group_by(cluster_celltype) %>% mutate(ymax = cumsum(prop), ymin = ymax - prop) %>% ungroup()
+  cc <- pretty(c(0, max(cl$xmax)), 6)
+  ggplot(seg) +
+    geom_rect(aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax, fill = region),
+              colour = "white", linewidth = 0.3) +
+    scale_fill_manual(values = region_cols, breaks = layers, labels = lay_lab[layers], name = "Layer") +
+    scale_x_continuous(name = "Cluster", breaks = cl$xmid, labels = as.character(cl$cluster_celltype),
+      sec.axis = sec_axis(~ ., name = "Object count", breaks = cc, labels = scales::label_comma()(cc))) +
+    scale_y_continuous(name = NULL, expand = c(0, 0)) +
+    ggtitle(paste0(grp, " (pooled)")) + theme_classic(base_size = 11) +
+    theme(axis.text.x.bottom = element_text(size = 7, angle = 90, vjust = 0.5, hjust = 1))
+}
+grps <- c("Control", "PCD")
+# one y-axis label shared by both plots
+body_C <- (marim(grps[1]) / marim(grps[2])) + plot_layout(guides = "collect")
+ylab_C <- cowplot::ggdraw() +
+  cowplot::draw_label("Proportion (density-normalised)", angle = 90, size = 11)
+panelC <- cowplot::plot_grid(ylab_C, body_C, nrow = 1, rel_widths = c(0.035, 1))
+panelC
+```
+
+## Panel D: layer enrichment per cluster
+
+Expected counts come from each group's cluster and layer totals.
+
+```{r fig3D, fig.width=9, fig.height=4.6, message=FALSE, warning=FALSE}
+enr <- cd %>%
+  filter(as.character(cluster_celltype) %in% incl, region %in% layers) %>%
+  mutate(cluster_celltype = factor(as.character(cluster_celltype), levels = incl),
+         region = factor(region, levels = layers)) %>%
+  dplyr::count(Group3, cluster_celltype, region, name = "n", .drop = FALSE) %>%
+  group_by(Group3) %>% mutate(grand = sum(n)) %>%
+  group_by(Group3, cluster_celltype) %>% mutate(row_tot = sum(n)) %>%
+  group_by(Group3, region) %>% mutate(col_tot = sum(n)) %>% ungroup() %>%
+  mutate(expected = row_tot * col_tot / grand, log2OE = log2((n + 0.5) / (expected + 0.5)))
+lim <- max(abs(enr$log2OE), na.rm = TRUE)
+panelD <- ggplot(enr, aes(region, cluster_celltype, fill = log2OE)) +
+  geom_tile(colour = "white", linewidth = 0.3) +
+  facet_wrap(~ Group3, ncol = 1) +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B",
+                       midpoint = 0, limits = c(-lim, lim), name = "log2 O/E") +
+  scale_x_discrete(labels = lay_lab) +
+  scale_y_discrete(limits = rev(incl)) + labs(x = NULL, y = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1),
+        axis.text.y = element_text(size = 6), panel.grid = element_blank())
+panelD
+```
+
+## Panel E: cluster density along the distance to the Purkinje cell layer
+
+Tissue-normalised, smoothed densities from 08-purkinje_border.
+
+```{r fig3E, fig.width=12, fig.height=5, message=FALSE, warning=FALSE}
+nd <- readRDS("output/pn_norm_density.rds")
+panelE <- nd |>
+  filter(as.character(cluster_celltype) %in% incl, x >= -150, x <= 150) |>
+  mutate(cluster_celltype = factor(as.character(cluster_celltype), levels = incl)) |>
+  ggplot(aes(x, cells_per_mm2, fill = cluster_celltype)) +
+  geom_area(position = "stack", colour = NA) +   # C1 on top
+  geom_vline(xintercept = 0, linetype = "dashed", linewidth = 0.4) +
+  scale_fill_manual(values = ct_cols[incl], name = "Cluster") +
+  guides(fill = guide_legend(ncol = 2)) +
+  scale_x_continuous(breaks = seq(-150, 150, 50), limits = c(-150, 150)) +
+  facet_wrap(~ Group3, nrow = 1) +
+  labs(x = "Signed distance to the Purkinje cell layer (µm)\n(\u2212 granular;  0 = PCL;  + molecular)",
+       y = "Objects / mm²") +
+  theme_minimal(base_size = 11)
+panelE
+```
+
+## Panel F: near-PCL enrichment per patient
+
+Cluster labels are permuted within each ROI (1,000 times, two-sided), with Benjamini-Hochberg
+correction across all patient × cluster tests. The table gives the clusters reported in the Results.
+
+```{r fig3F, fig.width=8, fig.height=6, message=FALSE, warning=FALSE}
+pats     <- c(paste0("Ctrl_", 1:3), paste0("PCD_", 1:4))
+near_win <- 25
+dat <- cd %>%
+  filter(cluster_celltype %in% incl, !is.na(dist_to_PN), region %in% c("molecular", "granular")) %>%
+  transmute(core = as.character(sample_id), Patient_ID = as.character(Patient_ID), Group3,
+            cl = as.character(cluster_celltype), near = abs(dist_to_PN) <= near_win)
+
+# label permutation within each ROI, for one patient
+perm_patient <- function(g, B = 1000, min_n = 20) {
+  cls <- intersect(incl, names(which(table(g$cl) >= min_n)))
+  if (!length(cls)) return(NULL)
+  coref <- factor(g$core)
+  obs  <- vapply(cls, function(t) mean(g$near[g$cl == t]), numeric(1))
+  null <- matrix(NA_real_, B, length(cls), dimnames = list(NULL, cls))
+  for (b in seq_len(B)) {
+    pcl <- unsplit(lapply(split(g$cl, coref), sample), coref)   # shuffle labels within ROIs
+    null[b, ] <- tapply(g$near, pcl, mean)[cls]
+  }
+  ex <- colMeans(null, na.rm = TRUE)
+  p  <- vapply(seq_along(cls), function(j)
+    (1 + sum(abs(null[, j] - ex[j]) >= abs(obs[j] - ex[j]), na.rm = TRUE)) / (B + 1), numeric(1))
+  tibble(cluster = cls, n = as.integer(table(g$cl)[cls]), obs = obs, exp = ex,
+         est = log2((obs + 1e-6) / (ex + 1e-6)), p_perm = p)
+}
+set.seed(230619)
+enrP <- bind_rows(lapply(pats, function(p) {
+  r <- perm_patient(filter(dat, Patient_ID == p))
+  if (is.null(r)) NULL else mutate(r, Patient_ID = p, Group3 = dat$Group3[dat$Patient_ID == p][1])
+}))
+enrP <- enrP %>%
+  mutate(q = p.adjust(p_perm, "BH"),
+         Patient_ID = factor(Patient_ID, levels = pats),
+         cluster = factor(cluster, levels = rev(incl)))
+# patient × cluster grid; NA (grey) = not tested
+LIM <- 2
+gridF <- tidyr::expand_grid(Patient_ID = factor(pats, levels = pats),
+                            cluster = factor(incl, levels = rev(incl))) %>%
+  left_join(enrP %>% select(Patient_ID, cluster, est, q), by = c("Patient_ID", "cluster")) %>%
+  left_join(distinct(cd, Patient_ID = as.character(Patient_ID), Group3) %>%
+              mutate(Patient_ID = factor(Patient_ID, levels = pats)), by = "Patient_ID") %>%
+  mutate(sig = !is.na(q) & q < 0.05)
+panelF <- ggplot(gridF, aes(Patient_ID, cluster, fill = est)) +
+  geom_tile(colour = "white", linewidth = 0.4) +
+  geom_point(data = filter(gridF, sig), size = 1.1, colour = "black", show.legend = FALSE) +
+  facet_grid(~ Group3, scales = "free_x", space = "free_x") +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", midpoint = 0,
+                       limits = c(-LIM, LIM), oob = scales::squish, na.value = "grey88",
+                       name = "log2 O/E\nnear PCL\n(±25 µm)") +
+  labs(x = NULL, y = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(panel.grid = element_blank(), axis.text.x = element_text(angle = 45, hjust = 1),
+        strip.text = element_text(face = "bold"), panel.spacing.x = unit(4, "pt"))
+panelF
+knitr::kable(enrP %>% filter(cluster %in% c("C1", "C3", "C9", "C14")) %>% arrange(cluster, Patient_ID) %>%
+               select(cluster, Patient_ID, Group3, n, obs, exp, est, p_perm, q),
+             digits = 3, caption = "Near-PCL enrichment per patient: C1, C3, C9 and C14.")
+```
+
+## Panel G: H&E of the Purkinje cell layer
+
+The image files carry the layer labels, arrows and scale bars.
+
+```{r fig3G, fig.width=12, fig.height=3.2, message=FALSE, warning=FALSE}
+# draw_image needs the magick package
+he_dir  <- "data/figure_images/Fig3G"
+he_imgs <- c(Ctrl_3 = file.path(he_dir, "Ctrl_3 HE labeled PCL.jpg"),
+             PCD_1  = file.path(he_dir, "PCD_1 HE labeled.jpg"),
+             PCD_4  = file.path(he_dir, "PCD_4 HE labeled.jpg"))
+
+stopifnot(file.exists(he_imgs))
+make_he <- function(path, title) {
+  img <- cowplot::ggdraw() + cowplot::draw_image(path)
+  ttl <- cowplot::ggdraw() +
+    cowplot::draw_label(title, x = 0.5, y = 0, hjust = 0.5, vjust = 0, size = 14,
+                        fontface = "plain", colour = "black")
+  cowplot::plot_grid(ttl, img, ncol = 1, rel_heights = c(0.08, 1))
+}
+
+he_row <- cowplot::plot_grid(
+  make_he(he_imgs["Ctrl_3"], "Ctrl_3"),
+  make_he(he_imgs["PCD_1"],  "PCD_1 (1 yr)"),
+  make_he(he_imgs["PCD_4"],  "PCD_4 (17 yr)"),
+  nrow = 1)
+
+# blank strip on top for the G label, so the images align with the bottom of panel F
+panelG <- cowplot::plot_grid(NULL, he_row, ncol = 1, rel_heights = c(0.24, 0.76))
+panelG
+```
+
+## Assemble
+
+```{r figure3, fig.width=16, fig.height=17.5, message=FALSE, warning=FALSE}
+# rows: A | B,  C | D,  E,  F | G
+top_row <- cowplot::plot_grid(
+  panelA, panelB,
+  nrow = 1, rel_widths = c(0.6, 0.4),
+  labels = c("A", "B"), label_size = 16, label_x = 0.01, hjust = 0, vjust = 1.3)
+
+row_CD <- cowplot::plot_grid(
+  panelC, panelD, nrow = 1, rel_widths = c(0.72, 0.28),
+  labels = c("C", "D"), label_size = 16, label_x = 0.01, hjust = 0, vjust = 1.3)
+
+row_FG <- cowplot::plot_grid(
+  panelF, panelG, nrow = 1, rel_widths = c(0.38, 0.62),
+  labels = c("F", "G"), label_size = 16, label_x = 0.01, hjust = 0, vjust = 1.3)
+
+figure3 <- cowplot::plot_grid(
+  top_row, row_CD, panelE, row_FG,
+  ncol = 1, rel_heights = c(1.2, 1.1, 0.6, 0.95),
+  labels = c("", "", "E", ""), label_size = 16,
+  label_x = 0.01, hjust = 0, vjust = 1.3)
+figure3
+```
+
+```{r figure3-save, eval = isTRUE(getOption("imc.save_figures"))}
+ggsave("output/figures/Fig3.pdf", figure3, width = 822 / 72, height = 1071 / 72, device = cairo_pdf)
+```

@@ -1,0 +1,154 @@
+# Figure 2: cluster composition
+
+```{r project-root-Fig2, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj).
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Builds Figure 2 (`output/figures/Fig2.pdf`) from `output/spe.rds`. Percentages are of each
+patient's objects in the 15 microglial clusters.
+
+- **A** per-patient composition
+- **B** PCA of the per-patient cluster profiles (Control, PCD_1, PCD_2–4)
+- **C** PCA cluster loadings for PC1 and PC2
+- **D** PCD_1 profile: percentage-point difference from PCD_2–4 and from controls
+- **E** per-cluster percentages, Control vs PCD, one dot per patient, Cliff's δ per facet
+
+```{r fig2-setup, message=FALSE, warning=FALSE}
+library(SpatialExperiment); library(dplyr); library(tidyr)
+library(ggplot2); library(patchwork); library(ggrepel); library(ggbeeswarm)
+source("R/stats.R")
+
+spe <- readRDS("output/spe.rds")
+
+ct_cols     <- metadata(spe)$color_vectors$cluster_celltype
+pat_cols    <- metadata(spe)$color_vectors$Patient_ID
+group3_cols <- metadata(spe)$color_vectors$Group3
+incl        <- paste0("C", 1:15)   # microglial clusters
+
+stopifnot("Group3" %in% colnames(colData(spe)))   # made in 04-cerebellar_layers
+
+# per-patient cluster fractions (microglia only)
+patient_props <- as.data.frame(colData(spe)) %>%
+  filter(as.character(cluster_celltype) %in% incl) %>%
+  dplyr::count(Patient_ID, Group_ID, Group3, cluster_celltype) %>%
+  group_by(Patient_ID) %>% mutate(fraction = n / sum(n)) %>% ungroup()
+
+pp <- patient_props %>%
+  mutate(cluster_celltype = factor(as.character(cluster_celltype), levels = incl),
+         pct = 100 * fraction)
+
+# objects per patient (n labels above the composition bars)
+patient_n <- patient_props %>%
+  group_by(Patient_ID, Group3) %>%
+  summarise(n = sum(n), .groups = "drop")
+
+# patient x cluster matrix for the PCA
+patient_wide <- pp %>%
+  tidyr::pivot_wider(id_cols = c(Patient_ID, Group_ID, Group3),
+                     names_from = cluster_celltype, values_from = fraction,
+                     values_fill = 0) %>%
+  arrange(Group3, Patient_ID)
+pmeta    <- patient_wide[, c("Patient_ID", "Group_ID", "Group3")]
+profiles <- as.matrix(patient_wide[, incl]); rownames(profiles) <- pmeta$Patient_ID
+
+pca    <- prcomp(profiles, scale. = FALSE)
+ve     <- round(100 * pca$sdev^2 / sum(pca$sdev^2), 1)
+pca_df <- bind_cols(as.data.frame(pca$x[, 1:2]), pmeta)
+load_df <- as.data.frame(pca$rotation[, 1:2]); load_df$cluster <- rownames(load_df)
+```
+
+```{r figure2, fig.width=12, fig.height=19, message=FALSE, warning=FALSE}
+# (A) per-patient composition, C1 at the bottom
+pA <- ggplot(pp, aes(Patient_ID, pct, fill = cluster_celltype)) +
+  geom_col(width = 0.85, position = position_stack(reverse = TRUE)) +
+  geom_text(data = patient_n, inherit.aes = FALSE,
+            aes(Patient_ID, 101, label = format(n, big.mark = ",")),
+            vjust = 0, size = 2.6) +
+  facet_grid(~ Group3, scales = "free_x", space = "free_x") +
+  scale_fill_manual(values = ct_cols, name = "Cluster") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.09))) +
+  guides(fill = guide_legend(ncol = 2)) +
+  labs(x = NULL, y = "% of objects per patient") +
+  theme_classic(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+# (B) patient PCA scores
+pB <- ggplot(pca_df, aes(PC1, PC2, colour = Group3)) +
+  geom_point(size = 4, alpha = 0.85) +
+  ggrepel::geom_text_repel(aes(label = Patient_ID), size = 3, show.legend = FALSE, seed = 2) +
+  scale_colour_manual(values = group3_cols, name = NULL) +
+  labs(x = paste0("PC1 (", ve[1], "%)"), y = paste0("PC2 (", ve[2], "%)")) +
+  theme_minimal(base_size = 11) + theme(legend.position = "top")
+
+# (C) PCA cluster loadings, bars ordered by loading within each PC
+load_long <- load_df %>%
+  tidyr::pivot_longer(c(PC1, PC2), names_to = "PC", values_to = "loading") %>%
+  mutate(ykey = paste(PC, cluster, sep = "___"))
+load_long$ykey <- factor(load_long$ykey,
+                         levels = load_long$ykey[order(load_long$PC, load_long$loading)])
+pC <- ggplot(load_long, aes(loading, ykey, fill = cluster)) +
+  geom_col() +
+  geom_vline(xintercept = 0, colour = "grey60", linewidth = 0.3) +
+  facet_wrap(~ PC, scales = "free",
+             labeller = as_labeller(c(PC1 = paste0("PC1 (", ve[1], "%)"),
+                                      PC2 = paste0("PC2 (", ve[2], "%)")))) +
+  scale_y_discrete(labels = function(x) sub("^.*___", "", x)) +
+  scale_fill_manual(values = ct_cols, guide = "none") +
+  labs(x = "Loading", y = NULL) +
+  theme_minimal(base_size = 9)
+
+# (D) PCD_1 minus the mean per-patient % of each comparator group
+sp <- pp %>%
+  tidyr::complete(tidyr::nesting(Patient_ID, Group_ID, Group3), cluster_celltype,
+                  fill = list(pct = 0)) %>%
+  group_by(cluster_celltype, Group3) %>%
+  summarise(m = mean(pct), .groups = "drop") %>%
+  tidyr::pivot_wider(names_from = Group3, values_from = m) %>%
+  mutate(vs_ctrl  = PCD_1 - Control,
+         vs_pcd24 = PCD_1 - `PCD_2–4`)
+
+pD <- ggplot(sp, aes(vs_pcd24, vs_ctrl, colour = cluster_celltype)) +
+  geom_hline(yintercept = 0, colour = "grey85") +
+  geom_vline(xintercept = 0, colour = "grey85") +
+  geom_point(size = 3) +
+  ggrepel::geom_text_repel(aes(label = cluster_celltype), size = 3,
+                           show.legend = FALSE, max.overlaps = 20, seed = 2) +
+  scale_colour_manual(values = ct_cols, guide = "none") +
+  labs(x = "PCD_1 \u2212 PCD_2–4 (percentage points)",
+       y = "PCD_1 \u2212 Control (percentage points)") +
+  theme_minimal(base_size = 11)
+
+# (E) per-cluster % per patient, Control vs PCD; Cliff's δ in the strip (plotmath)
+delta_df <- pp %>% group_by(cluster_celltype) %>%
+  summarise(d = cliffs(pct[Group_ID == "PCD"], pct[Group_ID == "Control"]), .groups = "drop")
+lab_delta <- setNames(sprintf("%s~(delta=='%s')", as.character(delta_df$cluster_celltype), fmt_d(delta_df$d)),
+                      as.character(delta_df$cluster_celltype))
+# C5 and C15 are largely confined to PCD_1: no δ shown
+no_delta <- c("C5", "C15")
+lab_delta[no_delta] <- no_delta
+
+pE <- ggplot(pp, aes(Group_ID, pct)) +
+  stat_summary(fun = median, geom = "crossbar", width = 0.55,
+               linewidth = 0.3, colour = "grey40") +
+  geom_beeswarm(aes(colour = Patient_ID), size = 1.6, alpha = 0.95,
+                cex = 2.2, method = "swarm") +
+  facet_wrap(~ cluster_celltype, scales = "free_y", ncol = 5,
+             labeller = as_labeller(lab_delta, label_parsed)) +
+  scale_colour_manual(values = pat_cols, name = "Patient") +
+  labs(x = NULL, y = "% of objects per patient") +
+  theme_minimal(base_size = 9) +
+  theme(strip.text = element_text(face = "bold", size = 8))
+
+figure2 <- (pA | pB) / (pC | pD) / pE +
+  plot_layout(heights = c(1, 1, 1.4)) +
+  plot_annotation(tag_levels = "A") &
+  theme(plot.tag = element_text(size = 14, face = "bold"))
+figure2
+```
+
+```{r figure2-save, eval = isTRUE(getOption("imc.save_figures"))}
+ggsave("output/figures/Fig2.pdf", figure2, width = 822 / 72, height = 1071 / 72, device = cairo_pdf)
+```

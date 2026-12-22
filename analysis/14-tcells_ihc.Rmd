@@ -1,0 +1,57 @@
+# CD8 T cells by IHC (QuPath)
+
+```{r project-root-14-tcells_ihc, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+CD8⁺ cells per mm² of annotated tissue on whole IHC sections (QuPath measurement export, one
+annotation per section), Control vs PCD. Fig. S4A.
+
+```{r ihc-setup, include=FALSE}
+knitr::opts_chunk$set(message = FALSE, warning = FALSE, fig.width = 5, fig.height = 4.5)
+library(dplyr); library(ggplot2)
+source("R/stats.R")
+```
+
+```{r ihc-read}
+raw <- read.delim("data/cd8_ihc_qupath/measurements.tsv", check.names = FALSE)
+dat <- data.frame(Image    = raw$Image,
+                  n_pos    = raw$`Num Positive`,
+                  area_um2 = raw$`Area µm^2`) %>%
+  mutate(Patient_ID = factor(sub(" CD8\\.ndpi$", "", Image),
+                             levels = c("Ctrl_1", "Ctrl_2", "Ctrl_3", "PCD_1", "PCD_2", "PCD_3", "PCD_4")),
+         Group_ID   = factor(ifelse(grepl("^Ctrl", Patient_ID), "Control", "PCD"),
+                             levels = c("Control", "PCD")),
+         area_mm2   = area_um2 / 1e6,
+         density    = n_pos / area_mm2)
+stopifnot(!anyNA(dat$Patient_ID), !anyDuplicated(dat$Patient_ID), nrow(dat) == 7)
+
+knitr::kable(dat %>% arrange(Patient_ID) %>% select(Patient_ID, Group_ID, n_pos, area_mm2, density),
+             digits = 1, caption = "CD8⁺ cells and annotated area per section.")
+
+d_cd8 <- cliffs(dat$density[dat$Group_ID == "PCD"], dat$density[dat$Group_ID == "Control"])
+knitr::kable(dat %>% group_by(Group_ID) %>%
+               summarise(min = min(density), max = max(density), mean = mean(density)),
+             digits = 1, caption = sprintf("CD8⁺ cells per mm², Control vs PCD (Cliff's δ = %s).", fmt_d(d_cd8)))
+```
+
+```{r ihc-fig}
+patient_cols <- c(Ctrl_1 = "#009E73", Ctrl_2 = "#56B4E9", Ctrl_3 = "#E69F00",
+                  PCD_1 = "#CC79A7", PCD_2 = "#D55E00", PCD_3 = "#0072B2", PCD_4 = "#F0E442")
+pA <- ggplot(dat, aes(Group_ID, density)) +
+  stat_summary(fun = median, geom = "crossbar", width = 0.5, linewidth = 0.3, colour = "grey40") +
+  geom_point(aes(colour = Patient_ID), size = 3) +
+  scale_colour_manual(values = patient_cols, name = "Patient") +
+  labs(x = NULL, y = expression("CD8"^"+"*" cells / mm"^2),
+       title = "IHC: CD8⁺ T-cell density",
+       subtitle = sprintf("Cliff's δ = %+.2f", d_cd8)) +
+  theme_minimal(base_size = 11)
+pA
+
+dir.create("output/tcells", showWarnings = FALSE, recursive = TRUE)
+saveRDS(list(pA = pA), "output/tcells/tcell_fig_panels.rds")   # -> FigS4A
+```

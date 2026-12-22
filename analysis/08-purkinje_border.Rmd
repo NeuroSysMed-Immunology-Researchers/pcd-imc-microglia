@@ -1,0 +1,169 @@
+# Purkinje cell layer border
+
+```{r project-root-08-purkinje_border, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Signed distance of each object to the Purkinje cell layer (PCL), the interface between the molecular
+and granular outlines (+ molecular, − granular). Tissue pixels on a 3 µm grid get the same distance,
+so density can be normalised to the tissue present at each distance. Data for Fig. 3E.
+
+## Setup
+
+```{r pn-libs, message=FALSE, warning=FALSE}
+library(SpatialExperiment)
+library(RImageJROI)
+library(sp)
+library(dplyr)
+library(tibble)
+```
+
+```{r pn-load, message=FALSE}
+spe <- readRDS("output/spe.rds")
+source("R/layer_setup.R")      # cluster order, layer-outline helpers
+stopifnot(c("region", "Group3") %in% colnames(colData(spe)))   # from 04-cerebellar_layers
+```
+
+## Signed distance to the PCL
+
+Objects in the unoutlined strip within 30 µm of both layers are kept; white matter gets NA.
+
+```{r pn-border-distances, message=FALSE}
+dist_to_segment <- function(px, py, x1, y1, x2, y2) {
+  dx <- x2 - x1; dy <- y2 - y1
+  len_sq <- dx^2 + dy^2; len_sq[len_sq == 0] <- 1
+  t_val <- pmax(0, pmin(1, ((px - x1) * dx + (py - y1) * dy) / len_sq))
+  sqrt((px - (x1 + t_val * dx))^2 + (py - (y1 + t_val * dy))^2)
+}
+in_polys <- function(px, py, polys) {
+  inside <- rep(FALSE, length(px))
+  for (p in polys) inside <- inside | (point.in.polygon(px, py, p$x, p$y) > 0)
+  inside
+}
+dist_to_polys <- function(px, py, polys) {      # distance to the nearest outline
+  d <- rep(Inf, length(px))
+  for (p in polys) {
+    x2 <- c(p$x[-1], p$x[1]); y2 <- c(p$y[-1], p$y[1])
+    for (i in seq_along(p$x))
+      d <- pmin(d, dist_to_segment(px, py, p$x[i], p$y[i], x2[i], y2[i]))
+  }
+  d
+}
+signed_dist_PN <- function(px, py, mol_polys, gran_polys, wm_polys = list(), gap_tol = 30) {
+  if (length(mol_polys) == 0 || length(gran_polys) == 0)
+    return(rep(NA_real_, length(px)))
+  in_mol  <- in_polys(px, py, mol_polys)
+  in_gran <- in_polys(px, py, gran_polys)
+  d_mol   <- ifelse(in_mol,  0, dist_to_polys(px, py, mol_polys))
+  d_gran  <- ifelse(in_gran, 0, dist_to_polys(px, py, gran_polys))
+  in_wm   <- rep(FALSE, length(px)); d_wm <- rep(Inf, length(px))
+  if (length(wm_polys) > 0) {
+    in_wm <- in_polys(px, py, wm_polys)
+    d_wm  <- dist_to_polys(px, py, wm_polys)
+  }
+  in_gap <- !in_mol & !in_gran & !in_wm &
+            d_mol <= gap_tol & d_gran <= gap_tol & pmin(d_mol, d_gran) <= d_wm
+  s <- d_gran - d_mol
+  s[!(in_mol | in_gran | in_gap)] <- NA_real_
+  s
+}
+read_layer_polys <- function(sdir) {
+  out <- list(molecular = list(), granular = list(), whitematter = list())
+  for (roi_file in list.files(sdir, pattern = "\\.roi$", full.names = TRUE)) {
+    reg <- region_from_filename(basename(roi_file))
+    if (is.na(reg)) next
+    out[[reg]][[length(out[[reg]]) + 1]] <- roi_to_polygon(read.ijroi(roi_file))
+  }
+  out
+}
+
+grid_res           <- 3                          # µm per tissue grid cell
+area_per_pixel_mm2 <- grid_res^2 / 1e6
+
+cell_xy       <- spatialCoords(spe)
+cell_signed   <- rep(NA_real_, ncol(spe))
+tissue_pixels <- list()
+for (sdir in sample_dirs) {
+  sample_name <- basename(sdir)
+  lp <- read_layer_polys(sdir)
+  if (length(lp$molecular) == 0 || length(lp$granular) == 0) next
+
+  idx <- which(spe$sample_id == sample_name)
+  if (length(idx) > 0)
+    cell_signed[idx] <- signed_dist_PN(cell_xy[idx, 1], cell_xy[idx, 2],
+                                       lp$molecular, lp$granular, lp$whitematter)
+
+  # tissue: regular grid over the two layers, clipped to the image
+  all_x <- unlist(lapply(c(lp$molecular, lp$granular), function(p) p$x))
+  all_y <- unlist(lapply(c(lp$molecular, lp$granular), function(p) p$y))
+  x_hi <- max(all_x); y_hi <- max(all_y)
+  if (length(idx) > 0) {
+    x_hi <- min(x_hi, spe$width_px[idx[1]]); y_hi <- min(y_hi, spe$height_px[idx[1]])
+  }
+  grid_x <- seq(max(min(all_x), 0), x_hi, by = grid_res)
+  grid_y <- seq(max(min(all_y), 0), y_hi, by = grid_res)
+  gx <- rep(grid_x, times = length(grid_y))
+  gy <- rep(grid_y, each  = length(grid_x))
+  signed_d <- signed_dist_PN(gx, gy, lp$molecular, lp$granular, lp$whitematter)
+  signed_d <- signed_d[!is.na(signed_d)]
+  if (length(signed_d) == 0) next
+
+  tissue_pixels[[length(tissue_pixels) + 1]] <- data.frame(
+    sample_id = sample_name, signed_dist = signed_d)
+}
+spe$dist_to_PN <- abs(cell_signed)   # the sign follows from `region`
+
+tissue_pixels_df <- do.call(rbind, tissue_pixels)
+saveRDS(tissue_pixels_df, "output/tissue_pixels.rds")   # -> 12-purkinje_border_per_patient
+```
+
+## Tissue-normalised density at the PCL (Fig. 3E)
+
+Objects and tissue pixels are smoothed with the same kernel (bandwidth 17 µm); their ratio is objects
+per mm² of tissue at each signed distance, per cluster and group.
+
+```{r pn-figure-data, message=FALSE}
+bw <- 17; lo <- -150; hi <- 150; buf <- 60      # ±150 µm window, 60 µm buffer against edge taper
+xgrid <- seq(lo - buf, hi + buf, length.out = 601)
+
+df_signed <- as.data.frame(colData(spe)) %>%
+  mutate(signed_dist = cell_signed) %>%
+  filter(!is.na(cluster_celltype), !is.na(signed_dist),
+         region %in% c("molecular", "granular")) %>%
+  mutate(cluster_celltype = factor(as.character(cluster_celltype), levels = cluster_order)) %>%
+  filter(signed_dist >= lo - buf, signed_dist <= hi + buf)
+
+# objects per µm of signed distance, per cluster and group
+dens_per_cluster <- df_signed %>%
+  group_by(Group3, cluster_celltype) %>%
+  group_modify(~ {
+    n_cells <- nrow(.x); if (n_cells < 2) return(tibble())
+    d <- density(.x$signed_dist, bw = bw, n = length(xgrid), from = lo - buf, to = hi + buf)
+    tibble(x = d$x, cells_per_um = d$y * n_cells)
+  }) %>% ungroup()
+
+# mm² of tissue per µm of signed distance, per group
+tissue_dens <- tissue_pixels_df %>%
+  left_join(distinct(as.data.frame(colData(spe)), sample_id, Group3), by = "sample_id") %>%
+  filter(signed_dist >= lo - buf, signed_dist <= hi + buf) %>%
+  group_by(Group3) %>%
+  group_modify(~ {
+    n_pix <- nrow(.x); if (n_pix < 2) return(tibble())
+    d <- density(.x$signed_dist, bw = bw, n = length(xgrid), from = lo - buf, to = hi + buf)
+    tibble(x = d$x, tissue_mm2_per_um = d$y * n_pix * area_per_pixel_mm2)
+  }) %>% ungroup()
+
+norm_density <- dens_per_cluster %>%
+  left_join(tissue_dens, by = c("Group3", "x")) %>%
+  mutate(tissue_mm2_per_um = pmax(tissue_mm2_per_um, 1e-6),
+         cells_per_mm2     = cells_per_um / tissue_mm2_per_um)
+saveRDS(norm_density, "output/pn_norm_density.rds")   # -> Fig3E
+```
+
+```{r pn-save}
+saveRDS(spe, "output/spe.rds")   # adds dist_to_PN
+```

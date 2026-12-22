@@ -1,0 +1,209 @@
+# Clustering of microglial objects
+
+```{r project-root-03-clustering, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Adapted from the IMCDataAnalysis workflow of the Bodenmiller group (Windhager et al.,
+Nat Protoc 2023; https://github.com/BodenmillerGroup/IMCDataAnalysis, MIT licence,
+© 2020 BodenmillerGroup).
+
+PhenoGraph clustering on the `micmac` markers, a robustness check, the size filter and the
+mean expression per cluster.
+
+```{r read-data-pheno, message=FALSE}
+library(SpatialExperiment)
+library(Rphenograph)
+library(igraph)
+library(dplyr)
+library(scuttle)
+
+spe <- readRDS("output/spe_qc.rds")   # all objects, before the size filter (02-quality_control)
+source("R/layer_setup.R")             # cluster_order, mg_excluded
+source("R/stats.R")                   # cliffs()
+```
+
+## PhenoGraph clustering
+
+PhenoGraph (Levine et al., Cell 2015) on a k-nearest-neighbour graph, k = 50, with TMEM119
+weighted × 2.
+
+```{r rphenograph, message=FALSE}
+mat <- t(assay(spe, "exprs")[rowData(spe)$micmac, ])
+mat[, "164Dy_TMEM119"] <- mat[, "164Dy_TMEM119"] * 2
+
+set.seed(230619)
+out <- Rphenograph(mat, k = 50)
+
+# PhenoGraph clusters 1-18 in clustering order; the excluded ones (3, 13, 18) are CX1-CX3
+spe$cluster_celltype <- factor(membership(out[[2]]), levels = 1:18,
+  labels = c("C1", "C2", "CX1", "C3", "C4", "C5", "C6", "C7", "C8",
+             "C9", "C10", "C11", "CX2", "C12", "C13", "C14", "C15", "CX3"))
+spe$cluster_celltype <- factor(as.character(spe$cluster_celltype), levels = cluster_order)
+```
+
+## Robustness
+
+The clustering is repeated with k = 30 and k = 100, and with seeds 1-3 at k = 50, and compared
+with the final clustering by adjusted Rand index (ARI). The main findings (C4, C8 and C14 as % of
+microglial objects, C14 as a share of C9 + C14; Cliff's δ, PCD vs Control) are recomputed for
+each run. `spe` and the random-number state are left unchanged.
+
+```{r cluster-robustness, message=FALSE}
+old_seed <- .Random.seed
+robust <- local({
+  ari <- function(a, b) {
+    t <- table(a, b); s <- function(x) sum(choose(x, 2))
+    e <- s(rowSums(t)) * s(colSums(t)) / choose(sum(t), 2)
+    (s(t) - e) / ((s(rowSums(t)) + s(colSums(t))) / 2 - e)
+  }
+  ref     <- as.character(spe$cluster_celltype)
+  patient <- as.character(spe$Patient_ID)
+  pgroup  <- tapply(as.character(spe$Group_ID), patient, `[`, 1)
+
+  # per-patient measures, % of microglial objects
+  measures <- function(lab, run) {
+    do.call(rbind, lapply(sort(unique(patient)), function(p) {
+      l  <- lab[patient == p & !lab %in% mg_excluded]
+      fe <- sum(l %in% c("C9", "C14"))
+      data.frame(run = run, patient = p, group = pgroup[[p]],
+                 C4_pct  = 100 * mean(l == "C4"),
+                 C8_pct  = 100 * mean(l == "C8"),
+                 C14_pct = 100 * mean(l == "C14"),
+                 C14_share_of_ferritin = if (fe > 0) 100 * sum(l == "C14") / fe else NA)
+    }))
+  }
+
+  runs <- data.frame(tag  = c("k30", "k100", "k50_seed1", "k50_seed2", "k50_seed3"),
+                     k    = c(30, 100, 50, 50, 50),
+                     seed = c(230619, 230619, 1, 2, 3))
+  summ <- list(); kept <- list(); per <- list(measures(ref, "final")); lost <- list()
+  for (i in seq_len(nrow(runs))) {
+    set.seed(runs$seed[i])
+    new <- as.character(membership(Rphenograph(mat, k = runs$k[i])[[2]]))
+    tab <- table(ref, new)
+    kept[[runs$tag[i]]] <- round(apply(tab, 1, function(r) max(r) / sum(r)), 2)
+    # each new cluster takes the final label that holds most of its objects
+    maj <- tapply(ref, new, function(x) names(which.max(table(x))))
+    lab <- unname(maj[new])
+    lost[[runs$tag[i]]] <- setdiff(c("C4", "C8", "C9", "C14"), maj)
+    summ[[i]] <- data.frame(run = runs$tag[i], k = runs$k[i], seed = runs$seed[i],
+                            n_clusters = length(unique(new)),
+                            ARI_vs_final = round(ari(ref, new), 3),
+                            median_kept_together = round(median(kept[[runs$tag[i]]]), 2))
+    per[[i + 1]] <- measures(lab, runs$tag[i])
+  }
+  per  <- do.call(rbind, per)
+  vars <- c("C4_pct", "C8_pct", "C14_pct", "C14_share_of_ferritin")
+  eff  <- do.call(rbind, lapply(vars, function(v) do.call(rbind, lapply(
+    split(per, factor(per$run, unique(per$run))), function(d) {
+      x <- d[[v]]; pcd <- x[d$group == "PCD"]; ctl <- x[d$group == "Control"]
+      data.frame(measure = v, run = d$run[1],
+                 control_mean = round(mean(ctl, na.rm = TRUE), 1),
+                 pcd_mean = round(mean(pcd, na.rm = TRUE), 1),
+                 cliffs_delta = round(cliffs(na.omit(pcd), na.omit(ctl)), 2))
+    }))))
+  kept <- do.call(cbind, kept)
+  list(summary = do.call(rbind, summ),
+       kept = kept[order(-apply(kept, 1, min)), ],
+       effects = eff, lost = lost[lengths(lost) > 0])
+})
+assign(".Random.seed", old_seed, envir = globalenv())
+
+knitr::kable(robust$summary, caption = "Alternative clusterings compared with the final one")
+knitr::kable(robust$kept, caption = "Share of each final cluster kept together in its best-matching new cluster")
+knitr::kable(robust$effects, caption = "Main findings per alternative clustering (Cliff's delta, PCD vs Control)")
+if (length(robust$lost)) robust$lost else "C4, C8, C9 and C14 are found in every run."
+```
+
+## 99th-percentile clipping
+
+Each `micmac` marker is capped at its 99th percentile (assay `exprs_clip99`, used for the cluster
+means and Fig. 1D).
+
+```{r clip99}
+feat <- rownames(spe)[rowData(spe)$micmac]
+X_clip <- assay(spe, "exprs")[feat, , drop = FALSE]
+for (i in seq_len(nrow(X_clip))) {
+  X_clip[i, ] <- pmin(X_clip[i, ], as.numeric(quantile(X_clip[i, ], 0.99, na.rm = TRUE)))
+}
+assay(spe, "exprs_clip99") <- assay(spe, "exprs")
+assay(spe, "exprs_clip99")[feat, ] <- X_clip
+```
+
+## Size filter
+
+Objects outside 10-600 µm² are removed after clustering (Methods: 70 of 35,864).
+
+```{r size-filter, message=FALSE}
+n_before <- ncol(spe)
+spe <- spe[, spe$area >= 10 & spe$area <= 600]
+message(sprintf("Size filter (10-600 um^2): removed %d of %d objects; %d retained.",
+                n_before - ncol(spe), n_before, ncol(spe)))
+```
+
+## Mean expression per cluster
+
+Mean clipped arcsinh expression of the `micmac` markers per cluster, read by `figures/table1.R`.
+
+```{r cluster-means-clipped}
+cluster_means <- aggregateAcrossCells(
+    as(spe, "SingleCellExperiment"),
+    ids            = spe$cluster_celltype,
+    statistics     = "mean",
+    use.assay.type = "exprs_clip99",
+    subset.row     = feat)
+
+expr_table <- as.data.frame(t(assay(cluster_means, "exprs_clip99")))
+expr_table$cluster <- rownames(expr_table)
+expr_table$n_cells <- cluster_means$ncells
+expr_table <- expr_table %>%
+    mutate(cluster = factor(cluster, levels = cluster_order)) %>%
+    arrange(cluster) %>%
+    select(cluster, n_cells, all_of(feat))
+
+knitr::kable(expr_table, digits = 2, row.names = FALSE,
+             caption = "Mean arcsinh expression per cluster (micmac markers, 99th-percentile clipped)")
+
+write.csv(expr_table, "output/expression_per_cluster_micmac_clipped.csv", row.names = FALSE)
+```
+
+## Objects per cluster
+
+```{r cluster-counts-table, message=FALSE}
+as.data.frame(table(spe$cluster_celltype)) %>%
+  setNames(c("cluster", "n_cells")) %>%
+  mutate(percent = round(100 * n_cells / sum(n_cells), 2)) %>%
+  knitr::kable(row.names = FALSE, caption = "Objects per cluster")
+```
+
+## Excluded clusters
+
+A cluster is analysed as microglial only with ≥ 100 objects in total and ≥ 5 objects in at least
+4 of the 7 patients. CX1-CX3 are excluded: CX2 is CD45high CD8ahigh with little IBA1, TMEM119 or
+CD68 (T cells), CX1 is CD11bhigh IBA1low and fits no microglial cluster, and CX3 has fewer than
+100 objects.
+
+```{r cluster-eligibility, message=FALSE}
+as.data.frame(colData(spe)) %>%
+  dplyr::count(Patient_ID, cluster_celltype, name = "n") %>%
+  group_by(cluster_celltype) %>%
+  summarise(total_cells          = sum(n),
+            n_patients_above_min = sum(n >= 5),
+            .groups              = "drop") %>%
+  mutate(passes_rule_1 = total_cells >= 100,
+         passes_rule_2 = n_patients_above_min >= 4,
+         non_microglial = as.character(cluster_celltype) %in% mg_excluded,
+         analysed       = passes_rule_1 & passes_rule_2 & !non_microglial) %>%
+  knitr::kable(row.names = FALSE, caption = "Clusters analysed as microglial")
+```
+
+## Save objects
+
+```{r clustering-save}
+saveRDS(spe, "output/spe.rds")
+```

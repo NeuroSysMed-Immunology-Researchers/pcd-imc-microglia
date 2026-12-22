@@ -1,0 +1,177 @@
+# Figure 4: ferritin-L+ microglia
+
+```{r project-root-Fig4, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj).
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Builds Figure 4 (`output/figures/Fig4.pdf`) from `output/spe.rds` and `output/layer_areas.rds`.
+
+- **A** mean ferritin-L, IBA1 and CD68 per cluster (z-scored across clusters); C9 and C14 boxed
+- **B** ferritin-L per object in C9 vs C14, all patients pooled
+- **C** C9 and C14 density per patient (objects per mm² of annotated tissue), Cliff's δ PCD vs Control
+- **D** C14 as % of ferritin-L+ objects (C9 + C14) per patient
+
+```{r fig4-setup, message=FALSE, warning=FALSE}
+suppressPackageStartupMessages({
+  library(SpatialExperiment); library(dplyr); library(tidyr); library(ggplot2); library(patchwork)
+})
+source("R/stats.R")
+
+spe <- readRDS("output/spe.rds")
+
+# a marker's row name from its antibody name ("IBA1" -> "174Yb_IBA1")
+resolve <- function(spe, want) {
+  rn  <- rownames(spe)
+  rn[match(want, sub("^[0-9]+[A-Za-z]+_", "", rn))]
+}
+
+ferritin_marker   <- resolve(spe, "Ferritin")
+ferritin_clusters <- c("C9", "C14")                 # ferritin-L+ iron-handling family
+incl              <- paste0("C", 1:15)              # microglial clusters
+
+pat_cols <- metadata(spe)$color_vectors$Patient_ID
+ctc      <- metadata(spe)$color_vectors$cluster_celltype
+fc_cols  <- c(C9 = unname(ctc[["C9"]]), C14 = unname(ctc[["C14"]]))
+```
+
+## Panel A: ferritin-L, IBA1 and CD68 per cluster
+
+```{r fig4A, fig.width=4.5, fig.height=6, message=FALSE, warning=FALSE}
+markersA <- c(`Ferritin-L` = ferritin_marker,
+              IBA1 = resolve(spe, "IBA1"), CD68 = resolve(spe, "CD68"))
+exA <- assay(spe, "exprs")[markersA, , drop = FALSE]; rownames(exA) <- names(markersA)
+
+profA <- as.data.frame(t(exA)) %>%
+  mutate(cluster = as.character(spe$cluster_celltype)) %>%
+  filter(cluster %in% incl) %>%
+  group_by(cluster) %>% summarise(across(everything(), mean), .groups = "drop") %>%
+  pivot_longer(-cluster, names_to = "marker", values_to = "expr") %>%
+  group_by(marker) %>% mutate(z = as.numeric(scale(expr))) %>% ungroup() %>%
+  mutate(cluster = factor(cluster, levels = incl),
+         marker  = factor(marker, levels = c("Ferritin-L", "IBA1", "CD68")))
+
+pA <- ggplot(profA, aes(marker, cluster, fill = z)) +
+  geom_tile(colour = "white") +
+  geom_tile(data = subset(profA, cluster %in% ferritin_clusters),   # box C9/C14
+            colour = "black", linewidth = 0.7, fill = NA) +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B",
+                       midpoint = 0, name = "z across\nclusters") +
+  scale_y_discrete(limits = rev(incl)) +
+  labs(x = NULL, y = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(panel.grid = element_blank(), axis.text.x = element_text(face = "bold"))
+pA
+```
+
+## Panel B: ferritin-L per object
+
+```{r fig4B, fig.width=5, fig.height=4.5, message=FALSE, warning=FALSE}
+ferr_df <- data.frame(cluster = as.character(spe$cluster_celltype),
+                      ferr    = assay(spe, "exprs")[ferritin_marker, ]) %>%
+  filter(cluster %in% ferritin_clusters) %>%
+  mutate(cluster = factor(cluster, levels = ferritin_clusters))
+ymax <- as.numeric(quantile(ferr_df$ferr, 0.995, na.rm = TRUE))
+
+ncl_b <- ferr_df %>% dplyr::count(cluster)
+x_lab <- setNames(sprintf("%s\n(n = %s)", ncl_b$cluster,
+                          trimws(format(ncl_b$n, big.mark = ","))), ncl_b$cluster)
+pB <- ggplot(ferr_df, aes(cluster, ferr, fill = cluster)) +
+  geom_violin(scale = "width", colour = NA, alpha = 0.85) +
+  geom_boxplot(width = 0.12, outlier.shape = NA, fill = "white") +
+  scale_fill_manual(values = fc_cols, guide = "none") +
+  scale_x_discrete(labels = x_lab) +
+  coord_cartesian(ylim = c(0, ymax)) +
+  labs(x = NULL, y = "Ferritin-L signal per object (arcsinh)") +
+  theme_minimal(base_size = 11)
+pB
+```
+
+## Panel C: C9 and C14 density per patient
+
+Area is the annotated tissue per patient (molecular + granular + white matter).
+
+```{r fig4C, fig.width=8, fig.height=4.5, message=FALSE, warning=FALSE}
+cd       <- as.data.frame(colData(spe))
+patients <- cd %>% distinct(Patient_ID, Group_ID)
+area     <- readRDS("output/layer_areas.rds") %>%
+  filter(region %in% c("molecular", "granular", "whitematter")) %>%
+  inner_join(cd %>% distinct(Patient_ID, sample_id) %>% mutate(sample_id = as.character(sample_id)),
+             by = "sample_id") %>%
+  group_by(Patient_ID) %>% summarise(area_mm2 = sum(area_mm2), .groups = "drop")
+
+dens <- tidyr::expand_grid(Patient_ID = patients$Patient_ID,
+                           cluster_celltype = ferritin_clusters) %>%
+  left_join(cd %>% filter(cluster_celltype %in% ferritin_clusters) %>%
+              dplyr::count(Patient_ID, cluster_celltype, name = "n"),
+            by = c("Patient_ID", "cluster_celltype")) %>%
+  mutate(n = coalesce(n, 0L)) %>%
+  left_join(area,     by = "Patient_ID") %>%
+  left_join(patients, by = "Patient_ID") %>%
+  mutate(density = n / area_mm2)
+
+delta_C <- dens %>% group_by(cluster_celltype) %>%
+  summarise(d = cliffs(density[Group_ID == "PCD"], density[Group_ID == "Control"]), .groups = "drop")
+leg_C <- setNames(sprintf("%s (δ = %s)", delta_C$cluster_celltype, fmt_d(delta_C$d)),
+                  as.character(delta_C$cluster_celltype))
+pC <- ggplot(dens, aes(Patient_ID, density, fill = cluster_celltype)) +
+  geom_col(position = "dodge", width = 0.7) +
+  facet_grid(~ Group_ID, scales = "free_x", space = "free_x") +
+  scale_fill_manual(values = fc_cols, labels = leg_C, name = "Cluster") +
+  labs(x = NULL, y = expression("Objects / mm"^2)) +
+  theme_minimal(base_size = 11) + theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  theme(legend.position = "top")
+pC
+
+# C9, C14 and their sum per patient, with Cliff's delta (PCD vs Control) for each
+wide <- dens %>% select(Patient_ID, Group_ID, cluster_celltype, density) %>%
+  pivot_wider(names_from = cluster_celltype, values_from = density) %>%
+  mutate(C9_C14 = C9 + C14) %>% arrange(Group_ID, Patient_ID)
+d_all <- sapply(c("C9", "C14", "C9_C14"), function(k)
+  cliffs(wide[[k]][wide$Group_ID == "PCD"], wide[[k]][wide$Group_ID == "Control"]))
+knitr::kable(wide, digits = 1, caption = sprintf(
+  "Objects / mm² per patient. Cliff's δ: C9 %s, C14 %s, C9 + C14 %s.",
+  fmt_d(d_all[1]), fmt_d(d_all[2]), fmt_d(d_all[3])))
+```
+
+## Panel D: C14 share of ferritin-L+ objects
+
+```{r fig4D, fig.width=4, fig.height=4.5, message=FALSE, warning=FALSE}
+share <- cd %>%
+  filter(cluster_celltype %in% ferritin_clusters) %>%
+  dplyr::count(Patient_ID, Group_ID, cluster_celltype, name = "n") %>%
+  group_by(Patient_ID) %>% mutate(frac_of_ferritin = n / sum(n)) %>% ungroup() %>%
+  filter(cluster_celltype == "C14") %>%
+  mutate(Group = factor(ifelse(Group_ID == "Control", "Control", "PCD"), c("Control", "PCD")))
+d_share <- cliffs(share$frac_of_ferritin[share$Group == "PCD"],
+                  share$frac_of_ferritin[share$Group == "Control"])
+pD <- ggplot(share, aes(Group, 100 * frac_of_ferritin)) +
+  stat_summary(fun = median, geom = "crossbar", width = 0.5, linewidth = 0.3, colour = "grey40") +
+  ggbeeswarm::geom_beeswarm(aes(colour = Patient_ID), size = 2.2, cex = 4) +
+  scale_colour_manual(values = pat_cols, name = "Patient") +
+  scale_y_continuous(limits = c(0, 100), breaks = seq(0, 100, 25)) +
+  labs(x = NULL, y = "C14, % of ferritin-L+ objects (C9 + C14)",
+       subtitle = sprintf("δ = %s", fmt_d(d_share))) +
+  theme_minimal(base_size = 11) +
+  theme(plot.subtitle = element_text(size = 10, hjust = 0.5))
+pD
+```
+
+## Assemble
+
+```{r figure4, fig.width=11.4, fig.height=11.4, message=FALSE, warning=FALSE}
+figure4 <- (pA | patchwork::wrap_elements(pB)) /
+           (patchwork::wrap_elements(pC) | patchwork::wrap_elements(pD)) +
+  plot_layout(heights = c(1.15, 0.85)) +
+  plot_annotation(tag_levels = "A") &
+  theme(plot.tag = element_text(size = 14, face = "bold"))
+figure4[[2]] <- figure4[[2]] + plot_layout(widths = c(0.62, 0.38))
+figure4
+```
+
+```{r figure4-save, eval = isTRUE(getOption("imc.save_figures"))}
+ggsave("output/figures/Fig4.pdf", figure4, width = 822 / 72, height = 822 / 72,
+       device = cairo_pdf)
+```

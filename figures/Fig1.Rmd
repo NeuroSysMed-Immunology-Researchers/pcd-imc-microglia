@@ -1,0 +1,193 @@
+# Figure 1: microglial clusters
+
+```{r project-root-Fig1, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj).
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Builds Figure 1 (`output/figures/Fig1.pdf`).
+
+- **A** IMC workflow schematic (`data/figure_images/Fig1A/Figure1A_workflow.png`)
+- **B** UMAP by group, **C** UMAP by cluster
+- **D** z-scored mean marker expression per cluster, grouped by family
+- **E** two example objects (C4, C14): 6 markers and an overlay
+
+```{r fig1-setup, message=FALSE, warning=FALSE}
+suppressPackageStartupMessages({
+  library(SpatialExperiment); library(cytomapper); library(ggplot2); library(patchwork)
+  library(scuttle); library(ComplexHeatmap); library(circlize); library(grid)
+  library(cowplot)
+})
+spe   <- readRDS("output/spe.rds")
+masks <- readRDS("output/masks.rds")
+```
+
+```{r fig1-E-tiles, message=FALSE, warning=FALSE}
+# ---- Panel E: one tile per marker and an overlay, 50 µm around each object -----------
+cells <- data.frame(title = c("C4", "C14"),
+                    id    = c("TMA3 13092025_004", "TMA1_014"),
+                    obj   = c(282L, 382L))
+dna_label_col <- "#6FA8FF"; dna_floor <- 0.35; bg_q <- 0.98; hi_q <- 0.99; win <- 50
+
+mcol <- c("191Ir_DNA" = "blue", "TMEM119" = "green", "IBA1" = "red",
+          "CD68" = "cyan", "HLA-DR" = "yellow", "Ferritin" = "magenta")
+lcol <- mcol; lcol["191Ir_DNA"] <- dna_label_col
+mlabel <- setNames(names(mcol), names(mcol)); mlabel["Ferritin"] <- "Ferritin-L"
+resolve <- function(m) { rn <- rownames(spe); rn[rn == m | sub("^[0-9]+[A-Za-z]+_", "", rn) == m][1] }
+ch_i <- match(sapply(names(mcol), resolve), rownames(spe)); stopifnot(!anyNA(ch_i))
+stretch <- function(a, lo, hi) pmin(pmax((a - lo) / (hi - lo), 0), 1)
+
+tile_dir <- tempfile("fig1tiles"); dir.create(tile_dir); n_tile <- 0
+draw_tile <- function(rgb, label, label_col, bar) {            # 900 x 900 px tile; rgb = [row = y, col = x, 3]
+  n_tile <<- n_tile + 1
+  png(file.path(tile_dir, sprintf("tile%02d.png", n_tile)), 900, 900, bg = "black")
+  par(mar = c(0, 0, 0, 0), xaxs = "i", yaxs = "i"); plot.new(); plot.window(c(0, 1), c(0, 1))
+  rasterImage(as.raster(rgb), 0, 0, 1, 1, interpolate = FALSE)
+  text(0.035, 0.04, label, col = label_col, adj = c(0, 0), cex = 5.6, font = 2)
+  if (bar) { segments(0.045, 0.925, 0.045 + 10 / dim(rgb)[2], 0.925, col = "white", lwd = 7, lend = 1)
+             text(0.045 + 5 / dim(rgb)[2], 0.94, "10 µm", col = "white", adj = c(0.5, 0), cex = 4.4) }
+  dev.off()
+}
+
+ome <- list.files("data/steinbock/ome", full.names = TRUE)
+for (r in seq_len(nrow(cells))) {
+  id <- cells$id[r]; obj <- cells$obj[r]
+  full <- as.array(loadImages(ome[sub("\\.ome\\.tiff$", "", basename(ome)) == id], BPPARAM = BiocParallel::SerialParam())[[1]])
+  dimnames(full) <- NULL; lab <- as.array(masks[[id]]); inobj <- lab > 0
+  sub <- spe[, spe$sample_id == id]; k <- which(sub$ObjectNumber == obj); stopifnot(length(k) == 1)
+  cx <- spatialCoords(sub)[k, 1]; cy <- spatialCoords(sub)[k, 2]; W <- dim(full)[1]; H <- dim(full)[2]; h <- win / 2
+  xs <- max(1, round(cx - h)):min(W, round(cx + h)); ys <- max(1, round(cy - h)):min(H, round(cy + h))
+  vals <- lapply(seq_along(mcol), function(i) { m <- full[, , ch_i[i]]
+    if (i == 1) { top <- max(m[lab == obj]); (stretch(m, 0, 0.8 * top) * (m >= dna_floor * top))[xs, ys] }   # DNA: nothing below the floor
+    else { lo <- quantile(m[!inobj], bg_q); hi <- max(quantile(m[inobj], hi_q), lo * 1.5 + 1e-6)
+           on <- (m > lo) & (EBImage::filter2((m > lo) * 1, matrix(1, 3, 3)) > 1.5)                 # drop isolated single pixels
+           (stretch(m, lo, hi) * on)[xs, ys] } })
+  layers <- lapply(seq_along(vals), function(i) { kcol <- col2rgb(mcol[[i]])[, 1] / 255; v <- t(vals[[i]])
+    array(c(v * kcol[1], v * kcol[2], v * kcol[3]), c(dim(v), 3)) })
+  for (i in seq_along(layers)) draw_tile(layers[[i]], mlabel[[i]], lcol[[i]], bar = i == 1)
+  draw_tile(pmin(Reduce(`+`, layers), 1), "Overlay", "white", bar = FALSE)
+  rm(full); gc(verbose = FALSE)
+}
+
+# ---- 7 tiles per row, cluster name on the left ----
+tiles <- sort(list.files(tile_dir, pattern = "^tile.*\\.png$", full.names = TRUE)); stopifnot(length(tiles) == 14)
+tile_plot <- function(f) ggdraw() + draw_image(f) + theme(plot.margin = margin(0, 1, 0, 1))
+cell_row <- function(r) {
+  row  <- plot_grid(plotlist = lapply(tiles[(r - 1) * 7 + 1:7], tile_plot), nrow = 1)
+  tcol <- ggdraw() + draw_label(cells$title[r], angle = 90, fontface = "bold", size = 16)
+  plot_grid(tcol, row, nrow = 1, rel_widths = c(0.05, 1))
+}
+pCells <- plot_grid(plotlist = lapply(seq_len(nrow(cells)), cell_row), ncol = 1)
+```
+
+```{r fig1-AD, fig.width=12, fig.height=15.5, message=FALSE, warning=FALSE}
+# ---- Panels A-D ----
+stopifnot("UMAP" %in% reducedDimNames(spe))
+
+ct_cols  <- metadata(spe)$color_vectors$cluster_celltype
+grp_cols <- metadata(spe)$color_vectors$Group_ID
+clev     <- c(paste0("C", 1:15), paste0("CX", 1:3))
+
+# (A) IMC workflow schematic
+wf <- "data/figure_images/Fig1A/Figure1A_workflow.png"
+stopifnot(file.exists(wf))
+pWork <- cowplot::ggdraw() + cowplot::draw_image(wf)
+
+# UMAP data
+umap_df <- as.data.frame(reducedDim(spe, "UMAP"))[, 1:2]
+names(umap_df) <- c("UMAP1", "UMAP2")
+umap_df$cluster <- factor(as.character(spe$cluster_celltype), levels = clev)
+umap_df$group   <- factor(as.character(spe$Group_ID), levels = names(grp_cols))
+umap_theme <- theme_classic(base_size = 10) +
+  theme(axis.text = element_blank(), axis.ticks = element_blank(),
+        plot.title = element_text(face = "plain", size = 11),
+        legend.key.height = unit(3, "mm"))
+
+# (B) UMAP by group
+pGroup <- ggplot(umap_df, aes(UMAP1, UMAP2, colour = group)) +
+  geom_point(size = 0.3, alpha = 0.6) +
+  scale_colour_manual(values = grp_cols, name = "Group") +
+  guides(colour = guide_legend(override.aes = list(size = 2.4, alpha = 1))) +
+  coord_equal() + umap_theme + ggtitle("Control vs PCD")
+
+# (C) UMAP by cluster
+pClust <- ggplot(umap_df, aes(UMAP1, UMAP2, colour = cluster)) +
+  geom_point(size = 0.3, alpha = 0.7) +
+  scale_colour_manual(values = ct_cols, name = "Cluster", drop = FALSE) +
+  guides(colour = guide_legend(override.aes = list(size = 2.4, alpha = 1), ncol = 1)) +
+  coord_equal() + umap_theme + ggtitle("Clusters")
+
+# (D) mean clipped expression per cluster, z-scored across C1-C15
+feat <- rownames(spe)[rowData(spe)$micmac]
+cl_mean <- aggregateAcrossCells(as(spe, "SingleCellExperiment"),
+             ids = spe$cluster_celltype, statistics = "mean",
+             use.assay.type = "exprs_clip99", subset.row = feat)
+colnames(cl_mean) <- as.character(cl_mean$ids)
+M <- assay(cl_mean, "exprs_clip99")
+rownames(M) <- sub("^[0-9]+[A-Za-z]+_", "", rownames(M))
+rownames(M)[rownames(M) == "Ferritin"] <- "Ferritin-L"
+ref <- paste0("C", 1:15)
+stopifnot(all(ref %in% colnames(M)))
+mu  <- rowMeans(M[, ref, drop = FALSE])
+sdv <- apply(M[, ref, drop = FALSE], 1, sd)
+Z   <- (M - mu) / sdv
+# column order and family of each cluster
+fam_map <- c(
+  C8 = "Resident/homeostatic", C1 = "Resident/homeostatic",
+  C7 = "Resident/homeostatic", C6 = "Resident/homeostatic",
+  C4 = "HLA-DR+ IBA1+ antigen-presenting", C2 = "HLA-DR+ IBA1+ antigen-presenting",
+  C10 = "CD68+ phagocytic", C11 = "CD68+ phagocytic", C15 = "CD68+ phagocytic",
+  C9 = "Ferritin-L+ iron-handling", C14 = "Ferritin-L+ iron-handling", C13 = "GPNMB+ DAM-like",
+  C5 = "HLA-DR+ IBA1low", C12 = "HLA-DR+ IBA1low", C3 = "HLA-DR+ IBA1low")
+ord   <- names(fam_map)
+fam_f <- factor(fam_map, levels = unique(fam_map))
+
+marker_order <- c("HexB","TMEM119","CX3CR1","IBA1","CD11b","HLA-DR",
+                  "CD68","GPNMB","Ferritin-L","CD45")
+stopifnot(all(marker_order %in% rownames(Z)))
+Z <- Z[marker_order, ord]
+neg_tile <- M[marker_order, ord] <= 0.20
+col_fun <- colorRamp2(c(-2, 0, 2), c("#0072B2", "white", "#D55E00"))
+ha <- HeatmapAnnotation(Cluster = ord, col = list(Cluster = ct_cols[ord]),
+        show_legend = FALSE, show_annotation_name = FALSE,
+        simple_anno_size = unit(3.2, "mm"))
+fam_lab <- c(
+  "Resident/homeostatic"             = "Resident/\nhomeostatic",
+  "HLA-DR+ IBA1+ antigen-presenting" = "HLA-DR+\nIBA1+ antigen-\npresenting",
+  "CD68+ phagocytic"                 = "CD68+\nphagocytic",
+  "Ferritin-L+ iron-handling"        = "Ferritin-L+\niron-handling",
+  "HLA-DR+ IBA1low"                  = "HLA-DR+\nIBA1low",
+  "GPNMB+ DAM-like"                  = "GPNMB+\nDAM-\nlike")
+fam_anno <- HeatmapAnnotation(
+  Family = anno_block(gp = gpar(fill = NA, col = "black"),
+                      labels = unname(fam_lab[levels(fam_f)]),
+                      labels_gp = gpar(fontsize = 8, col = "black"), labels_rot = 0),
+  show_annotation_name = FALSE, height = unit(14, "mm"))
+ht <- Heatmap(Z, name = "z-score", col = col_fun, top_annotation = ha,
+        na_col = "grey85",
+        cell_fun = function(j, i, x, y, w, h, fill) {
+          if (isTRUE(neg_tile[i, j]))
+            grid.points(x, y, pch = 20, size = unit(0.9, "mm"), gp = gpar(col = "grey25"))
+        },
+        cluster_rows = FALSE, cluster_columns = FALSE,
+        column_split = fam_f, cluster_column_slices = FALSE,
+        column_gap = unit(1.5, "mm"), column_title = NULL,
+        bottom_annotation = fam_anno,
+        row_names_side = "left", column_names_side = "bottom", column_names_rot = 45,
+        column_names_gp = gpar(fontsize = 9, col = "black"),
+        row_names_gp = gpar(fontsize = 9))
+pHeat <- wrap_elements(grid.grabExpr(draw(ht)))
+
+# ---- Assemble ----
+figure1 <- pWork / (pGroup | pClust) / pHeat / pCells +
+  plot_layout(heights = c(1.15, 1, 1.2, 0.9)) +
+  plot_annotation(tag_levels = "A") &
+  theme(plot.tag = element_text(size = 18, face = "bold", family = ""))
+figure1
+```
+
+```{r fig1-save, eval = isTRUE(getOption("imc.save_figures"))}
+ggsave("output/figures/Fig1.pdf", figure1, width = 12, height = 15.5)
+```

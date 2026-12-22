@@ -1,0 +1,50 @@
+# Density at the Purkinje cell layer per patient
+
+```{r project-root-12-purkinje_border_per_patient, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Microglial objects per mm² of tissue within ±25 µm of the Purkinje cell layer (PCL) vs 25–150 µm
+from it (log2 ratio), and the largest cluster within ±25 µm, per patient (Results, Fig. 3E). Needs
+`spe.rds` and `tissue_pixels.rds` from 08-purkinje_border.
+
+```{r pnp-setup, message=FALSE, warning=FALSE}
+library(SpatialExperiment); library(dplyr); library(tidyr)
+spe  <- readRDS("output/spe.rds")
+incl <- paste0("C", 1:15)
+pats <- c(paste0("Ctrl_", 1:3), paste0("PCD_", 1:4))
+near_win <- 25      # µm either side of the PCL
+flank    <- 150     # flank: near_win < |d| <= flank
+px_mm2   <- 3^2 / 1e6                                     # 3 µm tissue grid, as in 08-purkinje_border
+
+cells <- as.data.frame(colData(spe)) %>%
+  filter(as.character(cluster_celltype) %in% incl, !is.na(dist_to_PN),
+         region %in% c("molecular", "granular")) %>%
+  transmute(sample_id = as.character(sample_id), Patient_ID = as.character(Patient_ID), Group = Group3,
+            cl = factor(as.character(cluster_celltype), levels = incl),
+            sd = ifelse(region == "molecular", dist_to_PN, -dist_to_PN))
+tpx <- readRDS("output/tissue_pixels.rds") %>%
+  inner_join(distinct(cells, sample_id, Patient_ID), by = "sample_id")
+```
+
+```{r pnp-near-flank}
+zone <- function(d) ifelse(abs(d) <= near_win, "near", ifelse(abs(d) <= flank, "flank", NA))
+area <- tpx %>% mutate(zone = zone(signed_dist)) %>% filter(!is.na(zone)) %>%
+  count(Patient_ID, zone, name = "px") %>% mutate(area = px * px_mm2)
+nf <- cells %>% mutate(zone = zone(sd)) %>% filter(!is.na(zone)) %>%
+  count(Patient_ID, Group, zone) %>% left_join(area, by = c("Patient_ID", "zone")) %>%
+  mutate(dens = n / area) %>% select(Patient_ID, Group, zone, dens) %>%
+  pivot_wider(names_from = zone, values_from = dens, names_prefix = "dens_") %>%
+  mutate(log2_near_vs_flank = log2(dens_near / dens_flank))
+top <- cells %>% filter(abs(sd) <= near_win) %>% count(Patient_ID, cl) %>%
+  group_by(Patient_ID) %>% mutate(pct = 100 * n / sum(n)) %>% slice_max(n, n = 1) %>% ungroup() %>%
+  transmute(Patient_ID, largest_near = as.character(cl), largest_pct = round(pct, 1))
+left_join(nf, top, by = "Patient_ID") %>%
+  arrange(factor(Patient_ID, levels = pats)) %>%
+  mutate(across(where(is.numeric), ~ round(.x, 2))) %>%
+  knitr::kable(caption = "Objects per mm² near the PCL (±25 µm) and in the flank (25–150 µm), per patient.")
+```

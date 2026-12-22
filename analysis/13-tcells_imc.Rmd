@@ -1,0 +1,199 @@
+# T cells in the IMC images: density, vessels and layers
+
+```{r project-root-13-tcells_imc, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+CD8a⁺ T cells were outlined by hand in Fiji (`data/tcell_outlines_imc/`, one `.zip` or `.roi` per
+ROI; a ROI without a file has none). Density per patient, distance to vessels and density per layer.
+Fig. S4D is built in `FigS4.Rmd`.
+
+```{r lm-setup, include=FALSE}
+knitr::opts_chunk$set(message = FALSE, warning = FALSE)
+library(dplyr)
+library(RImageJROI); library(sp)
+source("R/layer_setup.R")   # roi_dir, roi_to_polygon(), region_from_filename()
+source("R/vessels.R")
+source("R/stats.R")
+```
+
+## T cells per ROI and per patient
+
+```{r lm-count}
+tc_dir  <- "data/tcell_outlines_imc"
+out_dir <- "output/tcells"
+dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+roi_area_mm2 <- pi * 0.6^2   # round TMA core, 1.2 mm diameter
+
+meta <- read.csv("data/sample_metadata.csv", check.names = FALSE)
+stopifnot(all(c("Sample ID", "Group_ID", "Patient_ID") %in% names(meta)))
+rois <- sort(meta[["Sample ID"]])
+
+count_tcells <- function(id) {
+  z <- file.path(tc_dir, paste0(id, ".zip"))
+  r <- file.path(tc_dir, paste0(id, ".roi"))
+  if (file.exists(z))      length(grep("\\.roi$", utils::unzip(z, list = TRUE)$Name))
+  else if (file.exists(r)) 1L
+  else                     0L
+}
+n_tcells <- vapply(rois, count_tcells, integer(1))
+cat(sprintf("%d ROIs, %d with T cells; %d T cells in total\n",
+            length(rois), sum(n_tcells > 0), sum(n_tcells)))
+
+# the metadata calls the controls HC_5/6/7
+hc_map    <- c(HC_5 = "Ctrl_1", HC_6 = "Ctrl_2", HC_7 = "Ctrl_3")
+recode_hc <- function(x) { for (k in names(hc_map)) x <- sub(paste0("^", k), hc_map[[k]], x); x }
+
+mm <- meta[match(rois, meta[["Sample ID"]]), ]
+roi_counts <- data.frame(
+  sample_id  = rois,
+  n_tcells   = as.integer(n_tcells),
+  Patient_ID = factor(recode_hc(mm$Patient_ID),
+                      levels = c("Ctrl_1", "Ctrl_2", "Ctrl_3", "PCD_1", "PCD_2", "PCD_3", "PCD_4")),
+  Group_ID   = factor(mm$Group_ID, levels = c("Control", "PCD")))
+
+patient <- roi_counts %>%
+  group_by(Group_ID, Patient_ID) %>%
+  summarise(n_rois = n(), T_cells = sum(n_tcells),
+            density = T_cells / (n_rois * roi_area_mm2), .groups = "drop")
+knitr::kable(patient, digits = 2, caption = "T cells per mm² of ROI area, per patient.")
+
+patient %>% group_by(Group_ID) %>%
+  summarise(mean = mean(density), sd = sd(density), min = min(density), max = max(density)) %>%
+  knitr::kable(digits = 1, caption = sprintf(
+    "T cells per mm² of ROI area, per group. Cliff's δ (PCD vs Control) = %s.",
+    fmt_d(cliffs(patient$density[patient$Group_ID == "PCD"],
+                 patient$density[patient$Group_ID == "Control"]))))
+```
+
+## T-cell centroids
+
+Centroid of every outline (mean of the polygon vertices).
+
+```{r lm-centroids}
+roi_centroids <- function(id) {
+  z <- file.path(tc_dir, paste0(id, ".zip"))
+  r <- file.path(tc_dir, paste0(id, ".roi"))
+  outlines <- if (file.exists(z)) read.ijzip(z)
+              else if (file.exists(r)) list(read.ijroi(r))
+              else return(NULL)
+  do.call(rbind, lapply(outlines, function(o)
+    if (!is.null(o$coords) && nrow(o$coords) > 0)
+      c(x = mean(o$coords[, 1]), y = mean(o$coords[, 2]))
+    else c(x = (o$left + o$right) / 2, y = (o$top + o$bottom) / 2)))
+}
+tc <- do.call(rbind, lapply(roi_counts$sample_id, function(id) {
+  cc <- roi_centroids(id)
+  if (is.null(cc)) return(NULL)
+  data.frame(sample_id = id, x = cc[, "x"], y = cc[, "y"])
+}))
+tc <- merge(tc, roi_counts[, c("sample_id", "Patient_ID", "Group_ID")], by = "sample_id")
+```
+
+## T cells near vessels
+
+Same vessel mask and 20 µm cut-off as 06-vessel_proximity.
+
+```{r lm-vessel}
+rois_v <- setdiff(intersect(unique(tc$sample_id),
+                            sub("\\.tiff$", "", list.files(vessel_prob_dir, "\\.tiff$"))),
+                  EXCLUDE_ROIS)
+dist_tc <- do.call(rbind, lapply(rois_v, function(s) {
+  d <- tc[tc$sample_id == s, ]
+  data.frame(Patient_ID = d$Patient_ID, Group_ID = d$Group_ID,
+             dist_vessel = vessel_distance(s, x = d$x, y = d$y, grid_px = 1200)$dist)
+}))
+
+pv <- dist_tc %>% group_by(Group_ID, Patient_ID) %>%
+  summarise(n = n(), pct_near = 100 * mean(dist_vessel <= NEAR_VESSEL_UM), .groups = "drop")
+knitr::kable(pv, digits = 1, caption = sprintf(
+  "T cells within 20 µm of a vessel (%%), per patient. Cliff's δ (PCD vs Control) = %s.",
+  fmt_d(cliffs(pv$pct_near[pv$Group_ID == "PCD"], pv$pct_near[pv$Group_ID == "Control"]))))
+```
+
+## T-cell density per layer (Fig. S4D)
+
+Each centroid goes to the layer outline that contains it, or to the nearest outline if it lies just
+outside. Density is T cells per mm² of that layer.
+
+```{r lm-layer}
+layers <- c("molecular", "granular", "whitematter")
+
+assign_layer <- function(id, x, y) {
+  out  <- rep(NA_character_, length(x))
+  sdir <- file.path(roi_dir, id)
+  if (!dir.exists(sdir)) return(out)
+  polys <- list()
+  for (f in list.files(sdir, "\\.roi$", full.names = TRUE)) {
+    type <- region_from_filename(basename(f))
+    if (is.na(type)) next
+    polys[[length(polys) + 1]] <- list(type = type, poly = roi_to_polygon(read.ijroi(f)))
+  }
+  for (p in polys) {
+    inside <- sp::point.in.polygon(x, y, p$poly$x, p$poly$y) > 0
+    out[inside & is.na(out)] <- p$type
+  }
+  # cells outside every outline: nearest outline edge
+  for (ui in which(is.na(out))) {
+    best_d <- Inf
+    for (p in polys) {
+      x1 <- p$poly$x; y1 <- p$poly$y
+      x2 <- c(x1[-1], x1[1]); y2 <- c(y1[-1], y1[1])
+      dx <- x2 - x1; dy <- y2 - y1
+      l  <- dx^2 + dy^2; l[l == 0] <- 1
+      tv <- pmax(0, pmin(1, ((x[ui] - x1) * dx + (y[ui] - y1) * dy) / l))
+      d  <- min(sqrt((x[ui] - (x1 + tv * dx))^2 + (y[ui] - (y1 + tv * dy))^2))
+      if (d < best_d) { best_d <- d; out[ui] <- p$type }
+    }
+  }
+  out
+}
+tc$layer <- NA_character_
+for (id in unique(tc$sample_id)) {
+  i <- which(tc$sample_id == id)
+  tc$layer[i] <- assign_layer(id, tc$x[i], tc$y[i])
+}
+
+smap    <- roi_counts[, c("sample_id", "Patient_ID", "Group_ID")]
+area_pl <- readRDS("output/layer_areas.rds") %>% filter(region %in% layers) %>%
+  left_join(smap, by = "sample_id") %>%
+  group_by(Patient_ID, region) %>% summarise(area_mm2 = sum(area_mm2, na.rm = TRUE), .groups = "drop")
+cnt_pl  <- tc %>% filter(layer %in% layers) %>%
+  count(Patient_ID, layer, name = "n") %>% rename(region = layer)
+
+dens_pl <- expand.grid(Patient_ID = levels(roi_counts$Patient_ID), region = layers,
+                       stringsAsFactors = FALSE) %>%
+  left_join(cnt_pl, by = c("Patient_ID", "region")) %>%
+  mutate(n = ifelse(is.na(n), 0L, n)) %>%
+  left_join(area_pl, by = c("Patient_ID", "region")) %>%
+  left_join(distinct(smap[, c("Patient_ID", "Group_ID")]), by = "Patient_ID") %>%
+  mutate(density = n / area_mm2,
+         region = factor(region, levels = layers),
+         Patient_ID = factor(Patient_ID, levels = levels(roi_counts$Patient_ID)))
+
+knitr::kable(dens_pl %>% arrange(Group_ID, Patient_ID, region) %>%
+               select(Patient_ID, Group_ID, region, n, area_mm2, density),
+             digits = 2, caption = "T-cell density per layer, per patient.")
+
+# Fig. S4D legend: mean ± SD over all layers per group, and Cliff's δ per layer
+all_layers <- dens_pl %>% group_by(Patient_ID, Group_ID) %>%
+  summarise(density = sum(n) / sum(area_mm2, na.rm = TRUE), .groups = "drop") %>%
+  mutate(region = "all layers")
+bind_rows(mutate(dens_pl, region = as.character(region)), all_layers) %>%
+  filter(!is.na(density)) %>%
+  group_by(region) %>%
+  summarise(Control = sprintf("%.1f ± %.1f", mean(density[Group_ID == "Control"]), sd(density[Group_ID == "Control"])),
+            PCD     = sprintf("%.1f ± %.1f", mean(density[Group_ID == "PCD"]),     sd(density[Group_ID == "PCD"])),
+            delta   = fmt_d(cliffs(density[Group_ID == "PCD"], density[Group_ID == "Control"])),
+            .groups = "drop") %>%
+  knitr::kable(caption = "T cells per mm² (mean ± SD of patients) and Cliff's δ (PCD vs Control).")
+```
+
+```{r lm-save}
+saveRDS(list(dens_pl = dens_pl, tc = tc[, c("sample_id", "x", "y")]),
+        file.path(out_dir, "tcell_imc_panels.rds"))   # -> FigS4D, 15-tcells_neighbourhood
+```

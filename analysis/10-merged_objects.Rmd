@@ -1,0 +1,96 @@
+# Segmentation quality: nuclei per object and merged objects
+
+```{r project-root-10-merged_objects, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Whole nuclei per object (a nucleus belongs to the object holding ≥ 50% of it). Objects with ≥ 2 are
+flagged as merged. Writes `output/seg_qc.rds` for Fig. S2 and 11-spacing_nearest_neighbour.
+
+```{r qc-setup, message=FALSE, warning=FALSE}
+library(SpatialExperiment)
+library(tiff); library(dplyr); library(purrr)
+spe <- readRDS("output/spe.rds")
+incl <- paste0("C", 1:15)   # 15 microglial clusters
+```
+
+## Whole nuclei per object
+
+```{r qc-count-nuclei}
+cell_dir <- "data/steinbock/masks"
+nuc_dir  <- "data/nuclear_masks"
+FRAC_IN  <- 0.50
+rois <- intersect(sub("\\.tiff$", "", list.files(cell_dir, "\\.tiff$")),
+                  sub("\\.tiff$", "", list.files(nuc_dir,  "\\.tiff$")))
+
+nuc_complete <- map_dfr(rois, function(s) {
+  cm <- round(readTIFF(file.path(cell_dir, paste0(s, ".tiff")), as.is = TRUE))
+  nm <- round(readTIFF(file.path(nuc_dir,  paste0(s, ".tiff")), as.is = TRUE))
+  stopifnot(identical(dim(cm), dim(nm)))
+  nuc_tot <- as.data.frame(table(NucID = nm[nm > 0]))        # full size of each nucleus
+  nuc_tot$NucID <- as.integer(as.character(nuc_tot$NucID))
+  keep <- cm > 0 & nm > 0
+  if (!any(keep)) return(NULL)
+  tibble(ObjectNumber = cm[keep], NucID = nm[keep]) |>
+    count(ObjectNumber, NucID, name = "npx") |>
+    left_join(nuc_tot, by = "NucID") |>
+    filter(npx / Freq >= FRAC_IN) |>
+    count(ObjectNumber, name = "n_nuclei") |>
+    mutate(sample_id = s)
+})
+
+key <- tibble(sample_id = spe$sample_id, ObjectNumber = spe$ObjectNumber,
+              .row = seq_len(ncol(spe)))
+nj  <- left_join(key, nuc_complete, by = c("sample_id", "ObjectNumber")) |> arrange(.row)
+spe$n_nuclei <- ifelse(is.na(nj$n_nuclei), 0L, nj$n_nuclei)
+spe$merged   <- spe$n_nuclei >= 2
+
+mg_obj <- spe$cluster_celltype %in% incl
+cat(sprintf("Microglial objects with >= 2 nuclei: %.1f%%\n", 100 * mean(spe$n_nuclei[mg_obj] >= 2)))
+```
+
+## Merge rate per cluster (Fig. S2A)
+
+```{r qc-per-cluster}
+qc <- as.data.frame(colData(spe)) |>
+  filter(cluster_celltype %in% incl) |>
+  group_by(cluster_celltype) |>
+  summarise(n = n(),
+            mean_nuc    = round(mean(n_nuclei), 2),
+            sd_nuc      = round(sd(n_nuclei), 2),
+            pct_multi   = round(100 * mean(n_nuclei >= 2), 1),
+            median_area = round(median(area), 1), .groups = "drop") |>
+  mutate(cluster_celltype = factor(as.character(cluster_celltype), levels = incl))
+knitr::kable(arrange(qc, desc(pct_multi)),
+             caption = "Objects with ≥ 2 whole nuclei (%) and median object area (µm²), per cluster.")
+```
+
+## Composition with and without merged objects
+
+Per-patient cluster proportions on all objects vs on objects with < 2 nuclei.
+
+```{r qc-sensitivity-composition}
+cd <- as.data.frame(colData(spe)) |> filter(cluster_celltype %in% incl)
+prop_tab <- function(df) df |>
+  count(Patient_ID, cluster_celltype, name = "n") |>
+  group_by(Patient_ID) |> mutate(prop = n / sum(n)) |> ungroup()
+comp_all   <- prop_tab(cd) |> rename(prop_all = prop) |> select(-n)
+comp_clean <- prop_tab(filter(cd, !merged)) |> rename(prop_clean = prop) |> select(-n)
+comp <- full_join(comp_all, comp_clean, by = c("Patient_ID", "cluster_celltype")) |>
+  mutate(across(c(prop_all, prop_clean), ~ ifelse(is.na(.), 0, .)))
+cat(sprintf("Pearson r = %.3f\n", cor(comp$prop_all, comp$prop_clean)))
+```
+
+```{r qc-save}
+saveRDS(list(
+  qc   = qc,
+  comp = comp,
+  per_object = data.frame(sample_id = spe$sample_id, ObjectNumber = spe$ObjectNumber,
+                          cluster = as.character(spe$cluster_celltype),
+                          area = spe$area, n_nuclei = spe$n_nuclei)
+), "output/seg_qc.rds")   # -> FigS2, 11-spacing_nearest_neighbour
+```

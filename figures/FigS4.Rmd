@@ -1,0 +1,95 @@
+# Figure S4: cerebellar CD8⁺ T-cell infiltrate
+
+```{r project-root-FigS4, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj).
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Builds Figure S4 (`output/figures/FigS4.pdf`) from `output/tcells/tcell_fig_panels.rds`
+(14-tcells_ihc), `output/tcells/tcell_imc_panels.rds` (13-tcells_imc) and the images in
+`data/figure_images/FigS4/`.
+
+- **A** IHC CD8⁺ density per patient
+- **B** IHC CD8 images, Ctrl_3, PCD_1 and PCD_4, white matter and Purkinje cell layer
+- **C** IMC images, Ctrl_3, PCD_2 and PCD_4, each with and without DNA
+- **D** IMC T-cell density per cerebellar layer
+
+```{r figS4-setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
+library(ggplot2); library(cowplot)
+imc <- readRDS("output/tcells/tcell_imc_panels.rds")
+P   <- readRDS("output/tcells/tcell_fig_panels.rds")
+group_cols <- c(Control = "#56B4E9", PCD = "#D55E00")
+```
+
+```{r figS4-panels}
+# A: IHC CD8 density per patient (QuPath)
+pA <- P$pA + ggtitle(NULL)
+
+# D: IMC T-cell density per layer
+pD <- ggplot(imc$dens_pl, aes(Patient_ID, density, fill = Group_ID)) +
+  geom_col(width = 0.75) +
+  facet_wrap(~ region, nrow = 1,
+             labeller = as_labeller(c(molecular = "Molecular", granular = "Granular",
+                                      whitematter = "White matter"))) +
+  scale_fill_manual(values = group_cols, name = NULL) +
+  labs(x = NULL, y = expression("T cells / mm"^2)) +
+  theme_minimal(base_size = 11) + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+```{r figS4-images}
+# B: IHC CD8 images, 3 patients (columns) x white matter and Purkinje cell layer (rows)
+idir <- "data/figure_images/FigS4"
+ihc_tile <- function(f) { p <- file.path(idir, f); stopifnot(file.exists(p)); ggdraw() + draw_image(p) }
+collab   <- function(txt) ggdraw() + draw_label(txt, size = 11)
+rowlab   <- function(txt) ggdraw() + draw_label(txt, size = 11, angle = 90)
+
+hdr_row <- plot_grid(NULL, collab("Ctrl_3"), collab("PCD_1"), collab("PCD_4"),
+                     nrow = 1, rel_widths = c(0.08, 1, 1, 1))
+wm_row  <- plot_grid(rowlab("White matter"),
+                     ihc_tile("IHC_Ctrl_3_WM_v2.jpg"), ihc_tile("IHC_PCD_1_WM.jpg"),
+                     ihc_tile("IHC_PCD_4_WM.jpg"), nrow = 1, rel_widths = c(0.08, 1, 1, 1))
+pnl_row <- plot_grid(rowlab("Purkinje cell layer"),
+                     ihc_tile("IHC_Ctrl_3_PNL.jpg"), ihc_tile("IHC_PCD_1_PNL.jpg"),
+                     ihc_tile("IHC_PCD_4_PNL.jpg"), nrow = 1, rel_widths = c(0.08, 1, 1, 1))
+# bottom spacer keeps the two rows together at the top
+panelB <- plot_grid(hdr_row, wm_row, pnl_row, NULL, ncol = 1,
+                    rel_heights = c(0.16, 1, 1, 0.45))
+
+# C: IMC images, each patient with DNA and then markers only; marker key in the first tile
+sep  <- theme(plot.margin = margin(1.5, 1.5, 1.5, 1.5),          # white gap between tiles
+              plot.background = element_rect(fill = "white", colour = NA))
+tile <- function(f) ggdraw() + draw_image(file.path(idir, f)) + sep
+hdr  <- function(txt) ggdraw() + draw_label(txt, size = 11, y = 0.1, vjust = 0)
+
+mk_cols <- c(DNA = "#3B6BE4", `alpha-SMA` = "red", CD8a = "yellow")
+tile_leg <- function(f) {
+  g <- tile(f)
+  for (i in seq_along(mk_cols))
+    g <- g + draw_label(names(mk_cols)[i], x = 0.04,
+                        y = 0.20 - (i - 1) * 0.07, hjust = 0, vjust = 0,
+                        size = 10, fontface = "bold", colour = mk_cols[[i]])
+  g
+}
+
+header_row <- plot_grid(hdr("Ctrl_3"), hdr("PCD_2"), hdr("PCD_4"), nrow = 1)
+img_row    <- plot_grid(tile_leg("Ctrl_3_DNA.tiff"), tile("Ctrl_3.tiff"),
+                        tile("PCD_2_DNA.tiff"),  tile("PCD_2.tiff"),
+                        tile("PCD_4_DNA.tiff"),  tile("PCD_4.tiff"), nrow = 1)
+panelC <- plot_grid(header_row, img_row, ncol = 1, rel_heights = c(0.12, 1))
+```
+
+```{r figS4, fig.width=13, fig.height=10.8}
+top    <- plot_grid(pA, panelB, labels = c("A", "B"), label_size = 16,
+                    ncol = 2, rel_widths = c(0.75, 1.6))
+rowC   <- plot_grid(panelC, labels = "C", label_size = 16)
+rowD   <- plot_grid(pD, labels = "D", label_size = 16)
+figS4  <- plot_grid(top, rowC, rowD, ncol = 1, rel_heights = c(0.9, 0.48, 0.7))
+figS4
+```
+
+```{r figS4-save, eval = isTRUE(getOption("imc.save_figures"))}
+ggsave("output/figures/FigS4.pdf", figS4, width = 13, height = 10.8, device = cairo_pdf)
+```

@@ -1,0 +1,94 @@
+# Spacing of nucleate objects (nearest-neighbour index)
+
+```{r project-root-11-spacing_nearest_neighbour, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Nearest-neighbour (NN) index of nucleate objects per ROI in grey matter: observed mean NN distance
+divided by the mean for the same number of points placed by random sequential inhibition (hard core =
+1st percentile of the observed NN distances, 99 simulations; Liu et al. 2022). Also gives the
+grey-matter merge rate per patient. Needs `spe.rds`, `seg_qc.rds` and `morph_cells.rds`.
+
+## Setup
+
+```{r nn-setup, message=FALSE, warning=FALSE}
+library(SpatialExperiment); library(dplyr); library(spatstat.geom); library(spatstat.random)
+library(RImageJROI); library(RANN)
+source("R/layer_setup.R")      # roi_to_polygon(), sample_dirs
+spe <- readRDS("output/spe.rds")
+stopifnot("Group3" %in% colnames(colData(spe)))   # from 04-cerebellar_layers
+
+xy    <- spatialCoords(spe)
+nuc   <- readRDS("output/seg_qc.rds")$per_object |> select(sample_id, ObjectNumber, n_nuclei)
+morph <- readRDS("output/morph_cells.rds") |> select(sample_id, ObjectNumber, morpho)
+obj <- as.data.frame(colData(spe)) |>
+  mutate(x = xy[, 1], y = xy[, 2], sample_id = as.character(sample_id),
+         Patient_ID = as.character(Patient_ID), cl = as.character(cluster_celltype)) |>
+  filter(cl %in% paste0("C", 1:15), region %in% c("molecular", "granular")) |>
+  left_join(nuc, by = c("sample_id", "ObjectNumber")) |>
+  left_join(morph, by = c("sample_id", "ObjectNumber")) |>
+  mutate(nucleate = !morpho %in% c("process/fragment", "anucleate large"))
+stopifnot(!anyNA(obj$n_nuclei), !anyNA(obj$morpho))
+```
+
+## Merge rate in grey matter
+
+```{r nn-merged}
+obj |> group_by(Group3, Patient_ID) |>
+  summarise(objects = n(), pct_merged = round(100 * mean(n_nuclei >= 2), 1), .groups = "drop") |>
+  knitr::kable(caption = "Objects with ≥ 2 whole nuclei (%), grey matter, per patient.")
+```
+
+## NN index per ROI
+
+```{r nn-index}
+gm_polys <- function(sid) {                       # molecular + granular outlines of one ROI
+  d <- sample_dirs[basename(sample_dirs) == sid]
+  if (length(d) != 1) return(list())
+  f <- list.files(d, pattern = "\\.roi$", full.names = TRUE)
+  f <- f[grepl("^(molecular|granular)", tolower(basename(f)))]
+  lapply(f, function(x) roi_to_polygon(read.ijroi(x)))
+}
+win_of <- function(pl) {
+  ows <- lapply(pl, function(p) {
+    xx <- p$x; yy <- p$y
+    if (sum(xx * c(yy[-1], yy[1]) - c(xx[-1], xx[1]) * yy) < 0) { xx <- rev(xx); yy <- rev(yy) }
+    owin(poly = list(x = xx, y = yy))
+  })
+  do.call(union.owin, ows)
+}
+nnd <- function(x, y) RANN::nn2(cbind(x, y), k = 2)$nn.dists[, 2]
+
+nn_index <- function(o, pl, nsim = 99) {
+  W <- tryCatch(win_of(pl), error = function(e) {
+    message("ROI window failed: ", conditionMessage(e)); NULL })
+  if (is.null(W)) return(c(index = NA, hard_core = NA))
+  d  <- nnd(o$x, o$y)
+  d0 <- quantile(d, 0.01)
+  sims <- replicate(nsim, {
+    X <- rSSI(d0, nrow(o), win = W, giveup = 2000)
+    if (X$n < nrow(o)) NA else mean(nndist(X))
+  })
+  c(index = mean(d) / mean(sims, na.rm = TRUE), hard_core = unname(d0))
+}
+
+set.seed(1)
+res <- bind_rows(lapply(sort(unique(obj$sample_id)), function(sid) {
+  pl <- gm_polys(sid)
+  if (!length(pl)) return(NULL)
+  n <- filter(obj, sample_id == sid, nucleate)
+  r <- nn_index(n, pl)
+  tibble(sample_id = sid, Patient_ID = n$Patient_ID[1], Group3 = n$Group3[1],
+         nn_index = r[["index"]], hard_core_um = r[["hard_core"]])
+}))
+
+cat(sprintf("Hard core (1st percentile of NN distance): %.1f-%.1f µm\n",
+            min(res$hard_core_um, na.rm = TRUE), max(res$hard_core_um, na.rm = TRUE)))
+res |> group_by(Group3, Patient_ID) |>
+  summarise(median_nn_index = round(median(nn_index, na.rm = TRUE), 3), .groups = "drop") |>
+  knitr::kable(caption = "NN index of nucleate objects, median over ROIs (1 = random, < 1 clustered).")
+```

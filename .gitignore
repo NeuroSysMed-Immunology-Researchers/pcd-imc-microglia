@@ -1,0 +1,12 @@
+# data and results never go in the repository
+data/*
+!data/README.md
+output/
+# R / RStudio
+.Rproj.user/
+.Rhistory
+.RData
+*.html
+*_cache/
+*_files/
+.DS_Store

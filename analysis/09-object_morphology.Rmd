@@ -1,0 +1,79 @@
+# Object morphology
+
+```{r project-root-09-object_morphology, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Nucleus (overlap with the nuclear masks) and shape (solidity) give five morphology categories per
+object. Writes `output/morph_cells.rds` for Fig. S2 and 11-spacing_nearest_neighbour.
+
+```{r morph-setup, include=FALSE}
+knitr::opts_chunk$set(message = FALSE, warning = FALSE)
+library(SpatialExperiment)
+library(tiff)
+library(dplyr); library(readr); library(purrr)
+spe <- readRDS("output/spe.rds")
+```
+
+## Solidity
+
+From the steinbock region properties; the area check confirms the join.
+
+```{r morph-solidity}
+rp <- list.files("data/steinbock/regionprops", pattern = "\\.csv$", full.names = TRUE) |>
+  set_names(\(f) sub("\\.csv$", "", basename(f))) |>
+  imap_dfr(~ read_csv(.x, show_col_types = FALSE) |>
+             transmute(sample_id = .y, ObjectNumber = Object, area_rp = area, solidity))
+
+key <- tibble(sample_id = spe$sample_id, ObjectNumber = spe$ObjectNumber,
+              .row = seq_len(ncol(spe)))
+m <- left_join(key, rp, by = c("sample_id", "ObjectNumber")) |> arrange(.row)
+stopifnot(nrow(m) == ncol(spe),
+          isTRUE(all.equal(unname(m$area_rp), unname(spe$area), tolerance = 1e-6)))
+```
+
+## Nucleate objects
+
+An object is nucleate when more than 10% of its pixels overlap a nucleus.
+
+```{r morph-nucleate}
+cell_dir <- "data/steinbock/masks"
+nuc_dir  <- "data/nuclear_masks"
+rois <- intersect(sub("\\.tiff$", "", list.files(cell_dir, "\\.tiff$")),
+                  sub("\\.tiff$", "", list.files(nuc_dir,  "\\.tiff$")))
+
+nucdf <- map_dfr(rois, function(s) {
+  cm <- round(readTIFF(file.path(cell_dir, paste0(s, ".tiff")), as.is = TRUE))
+  nm <- round(readTIFF(file.path(nuc_dir,  paste0(s, ".tiff")), as.is = TRUE))
+  stopifnot(identical(dim(cm), dim(nm)))
+  keep <- cm > 0
+  tibble(ObjectNumber = cm[keep], hit = nm[keep] > 0) |>
+    group_by(ObjectNumber) |>
+    summarise(nuc_frac = mean(hit), .groups = "drop") |>
+    mutate(sample_id = s)
+})
+
+nj <- left_join(key, nucdf, by = c("sample_id", "ObjectNumber")) |> arrange(.row)
+nucleate <- !is.na(nj$nuc_frac) & nj$nuc_frac > 0.10   # no overlap -> anucleate
+```
+
+## Five morphology categories
+
+```{r morph-classify}
+morpho <- dplyr::case_when(
+  !nucleate & spe$area < 15 ~ "process/fragment",
+  !nucleate                 ~ "anucleate large",
+  m$solidity < 0.80         ~ "nucleate ramified",
+  m$solidity < 0.90         ~ "nucleate intermediate",
+  TRUE                      ~ "nucleate compact")
+
+saveRDS(data.frame(sample_id = as.character(spe$sample_id),
+                   ObjectNumber = spe$ObjectNumber,
+                   cluster_celltype = as.character(spe$cluster_celltype),
+                   area = spe$area, solidity = m$solidity, morpho = morpho),
+        "output/morph_cells.rds")   # -> FigS2, 11-spacing_nearest_neighbour
+```

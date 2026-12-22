@@ -1,0 +1,123 @@
+# Read in the data
+
+```{r project-root-01-read_data, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Adapted from the IMCDataAnalysis workflow of the Bodenmiller group (Windhager et al.,
+Nat Protoc 2023; https://github.com/BodenmillerGroup/IMCDataAnalysis, MIT licence,
+© 2020 BodenmillerGroup).
+
+Reads the steinbock output (see `segmentation/README.md`) and the segmentation masks.
+
+```{r read-data-libs, message=FALSE}
+library(imcRtools)
+library(cytomapper)
+library(tidyverse)
+```
+
+## Objects
+
+`read_steinbock` returns a `SpatialExperiment`: one column per object, one row per channel,
+mean pixel intensities in `counts`.
+
+```{r read-steinbock}
+spe <- read_steinbock("data/steinbock/", graphs_folder = NULL)   # steinbock neighbour graph not used
+spe
+```
+
+## Metadata
+
+Unique object names, and sample metadata from `data/sample_metadata.csv`.
+
+```{r add-metadata-spe, message=FALSE}
+colnames(spe) <- paste0(spe$sample_id, "_", spe$ObjectNumber)
+
+meta <- read_csv("data/sample_metadata.csv")
+
+# sample_metadata.csv calls the controls HC_5/6/7, renamed here to Ctrl_1/2/3 (Patient_ID and per-ROI Name)
+hc_map    <- c(HC_5 = "Ctrl_1", HC_6 = "Ctrl_2", HC_7 = "Ctrl_3")
+recode_hc <- function(x) { for (k in names(hc_map)) x <- sub(paste0("^", k), hc_map[[k]], x); x }
+meta$Patient_ID <- recode_hc(meta$Patient_ID)
+meta$Name       <- recode_hc(meta$Name)
+
+# metadata for a vector of sample_ids (objects and masks)
+sample_meta <- function(ids) {
+  m <- match(ids, meta$`Sample ID`)
+  DataFrame(sample_id = ids, Name = meta$Name[m], Group_ID = meta$Group_ID[m],
+            Patient_ID = meta$Patient_ID[m])
+}
+sm <- sample_meta(spe$sample_id)
+for (v in c("Name", "Group_ID", "Patient_ID")) colData(spe)[[v]] <- sm[[v]]
+
+# age at death (years), shown in 02-quality_control
+age_at_death <- c(Ctrl_1 = 56, Ctrl_2 = 87, Ctrl_3 = 78,
+                  PCD_1  = 84, PCD_2  = 67, PCD_3  = 56, PCD_4 = 77)
+spe$age <- age_at_death[as.character(spe$Patient_ID)]
+```
+
+## Transform counts
+
+Counts are arcsinh-transformed with cofactor 1.
+
+```{r transform-counts}
+assay(spe, "exprs") <- asinh(counts(spe) / 1)
+```
+
+## Clustering markers
+
+`micmac`: the eleven microglial phenotyping markers used for clustering.
+
+```{r select-features}
+rowData(spe)$micmac <- grepl(
+  "TMEM|CD68|IBA1|152Sm_CD45|CD11b|CX3CR1|HexB|Ferritin|HLA|MerTK|GPNMB",
+  rownames(spe))
+```
+
+## Colours
+
+Colours used by all notebooks and figures.
+
+```{r define-colors}
+okabe_ito <- c("#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7")
+patients  <- unique(spe$Patient_ID)
+
+metadata(spe)$color_vectors <- list(
+  Patient_ID = setNames(okabe_ito[seq_along(patients)], patients),
+  Group_ID   = c(Control = "#56B4E9", PCD = "#D55E00"),
+  Group3     = c(Control = "#56B4E9", PCD_1 = "#009E73", `PCD_2–4` = "#D55E00"),
+  region     = c(molecular = "#0072B2", granular = "#E69F00",
+                 whitematter = "#009E73", unassigned = "grey80"),
+  # one colour per PhenoGraph cluster 1-18, named as in 03-clustering
+  cluster_celltype = setNames(
+    c("#332288", "#EE7733", "#999933", "#EE99AA", "#88CCEE", "#CC6677",
+      "#44AA99", "#AA4499", "#117733", "#6699CC", "#CC79A7", "#FFD700",
+      "#BBBBBB", "#882255", "#000000", "#00DDFF", "#774411", "#DDCC77"),
+    c("C1", "C2", "CX1", "C3", "C4", "C5", "C6", "C7", "C8",
+      "C9", "C10", "C11", "CX2", "C12", "C13", "C14", "C15", "CX3")))
+
+spe$Patient_ID <- factor(spe$Patient_ID)
+spe$Group_ID   <- factor(spe$Group_ID, levels = c("Control", "PCD"))
+```
+
+## Masks
+
+Segmentation masks, with the same sample metadata. The multichannel images (~300 MB each) are
+loaded only where needed (`R/load_images.R`).
+
+```{r read-masks}
+masks <- loadImages("data/steinbock/masks/", as.is = TRUE)
+mcols(masks) <- sample_meta(names(masks))[, c("sample_id", "Name", "Group_ID", "Patient_ID")]
+```
+
+## Save objects
+
+```{r save-objects-read-data}
+dir.create("output", showWarnings = FALSE)
+saveRDS(spe, "output/spe.rds")
+saveRDS(masks, "output/masks.rds")
+```

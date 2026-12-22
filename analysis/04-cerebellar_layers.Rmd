@@ -1,0 +1,116 @@
+# Cerebellar layers
+
+```{r project-root-04-cerebellar_layers, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Assigns each object to the molecular layer, granular layer or white matter from the layer
+outlines drawn in Fiji, saves the layer areas, and adds the groups Control, PCD_1 and PCD_2–4.
+
+```{r layer-libs, message=FALSE, warning=FALSE}
+library(SpatialExperiment)
+library(RImageJROI)
+library(sp)
+library(dplyr)
+
+spe <- readRDS("output/spe.rds")
+source("R/layer_setup.R")      # layer-outline helpers, make_group3()
+```
+
+## Layer assignment
+
+Each object goes to the layer whose outline contains its centroid. Objects just outside every
+outline go to the nearest one. Layer areas (shoelace formula; at 1 µm per pixel, px² = µm²) are
+summed per ROI and layer for the densities.
+
+```{r layer-assign-cells, message=FALSE}
+poly_area_px <- function(p) abs(sum(p$x * c(p$y[-1], p$y[1]) - c(p$x[-1], p$x[1]) * p$y)) / 2
+
+spe$region <- NA_character_
+layer_areas_df <- list()
+
+for (sdir in sample_dirs) {
+  sample_name <- basename(sdir)
+  roi_polys   <- list()
+  for (roi_file in list.files(sdir, pattern = "\\.roi$", full.names = TRUE)) {
+    region_type <- region_from_filename(basename(roi_file))
+    if (is.na(region_type)) next
+    poly <- roi_to_polygon(read.ijroi(roi_file))
+    roi_polys[[length(roi_polys) + 1]] <- list(type = region_type, poly = poly)
+    layer_areas_df[[length(layer_areas_df) + 1]] <-
+      data.frame(sample_id = sample_name, region = region_type, area_px2 = poly_area_px(poly))
+  }
+
+  matching_cells <- which(spe$sample_id == sample_name)
+  if (length(matching_cells) == 0) {
+    message("No objects found for sample: ", sample_name, " - skipping")
+    next
+  }
+  coords <- spatialCoords(spe[, matching_cells])
+  cell_x <- coords[, 1]
+  cell_y <- coords[, 2]
+
+  for (rp in roi_polys) {
+    inside <- point.in.polygon(cell_x, cell_y, rp$poly$x, rp$poly$y) > 0
+    idx <- matching_cells[inside & is.na(spe$region[matching_cells])]
+    spe$region[idx] <- rp$type
+  }
+
+  # objects outside every outline go to the nearest outline edge
+  unassigned_local <- which(is.na(spe$region[matching_cells]))
+  if (length(unassigned_local) > 0 && length(roi_polys) > 0) {
+    for (ui in unassigned_local) {
+      px <- cell_x[ui]; py <- cell_y[ui]
+      best_dist <- Inf; best_region <- NA_character_
+
+      for (rp in roi_polys) {
+        x1 <- rp$poly$x; y1 <- rp$poly$y
+        x2 <- c(x1[-1], x1[1]); y2 <- c(y1[-1], y1[1])
+
+        dx <- x2 - x1; dy <- y2 - y1
+        len_sq <- dx^2 + dy^2
+        len_sq[len_sq == 0] <- 1
+
+        t_val <- pmax(0, pmin(1, ((px - x1) * dx + (py - y1) * dy) / len_sq))
+        d <- min(sqrt((px - (x1 + t_val * dx))^2 +
+                      (py - (y1 + t_val * dy))^2))
+
+        if (d < best_dist) { best_dist <- d; best_region <- rp$type }
+      }
+      spe$region[matching_cells[ui]] <- best_region
+    }
+  }
+}
+
+spe$region[is.na(spe$region)] <- "unassigned"
+spe$region <- factor(spe$region,
+                     levels = c("molecular", "granular",
+                                "whitematter", "unassigned"))
+table(spe$region)
+
+layer_areas_df <- do.call(rbind, layer_areas_df) %>%
+  group_by(sample_id, region) %>%
+  summarise(area_px2 = sum(area_px2), .groups = "drop") %>%
+  mutate(area_mm2 = area_px2 / 1e6)
+
+saveRDS(layer_areas_df, "output/layer_areas.rds")  # read by 07, 13 and Figures 3, 4 and S2
+```
+
+## Groups
+
+Control, PCD_1 (disease duration 1 year) and PCD_2–4, used by 08 and Figures 2 and 3.
+
+```{r layer-groups}
+spe$Group3 <- make_group3(spe$Group_ID, spe$Patient_ID)
+table(spe$Group3)
+```
+
+## Save objects
+
+```{r layers-save}
+saveRDS(spe, "output/spe.rds")   # adds region and Group3
+```

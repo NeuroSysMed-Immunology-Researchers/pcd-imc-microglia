@@ -1,0 +1,107 @@
+# Figure S3: vessel proximity and neighbourhood interactions
+
+```{r project-root-FigS3, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj).
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Builds Figure S3 (`output/figures/FigS3.pdf`) from `output/vessel_forest.rds` and
+`output/vessel_patient_rate.rds` (06-vessel_proximity) and `output/neighbourhood_inter.rds`
+(05-neighbourhood_interactions).
+
+- **A** near-vessel enrichment per cluster against the per-ROI and ROI × layer nulls
+- **B** % of C3 objects within 20 µm of a vessel per patient, Control vs PCD
+- **C** mean pairwise interaction score over ROIs for every pair of microglial clusters
+
+```{r figS3-setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
+library(dplyr); library(ggplot2); library(cowplot); library(SpatialExperiment)
+spe  <- readRDS("output/spe.rds")
+incl <- paste0("C", 1:15)   # microglial clusters
+pad  <- theme(plot.margin = margin(t = 24, r = 6, b = 6, l = 6))   # room for the panel letter
+```
+
+## Panel A: vessel proximity
+
+```{r figS3A, fig.width=7, fig.height=5}
+fe <- readRDS("output/vessel_forest.rds")
+ct_cols <- metadata(spe)$color_vectors$cluster_celltype
+panelA <- ggplot(fe, aes(log2e, reorder(cl, log2e), colour = cl)) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey60") +
+  geom_point(aes(shape = sig_core), size = 3) +
+  geom_point(data = subset(fe, sig_cxr), shape = 21, size = 5, stroke = 0.8, fill = NA) +
+  scale_colour_manual(values = ct_cols, guide = "none") +
+  scale_shape_manual(values = c(`FALSE` = 1, `TRUE` = 19), guide = "none") +
+  labs(x = "log2(observed / expected) near-vessel rate (within 20 µm)", y = NULL) +
+  theme_minimal(base_size = 11) + pad
+
+# key for the three point types
+key_x <- 1.75; key_col <- "grey25"
+panelA <- panelA +
+  annotate("point", x = key_x, y = 5, shape = 19, size = 3, colour = key_col) +
+  annotate("point", x = key_x, y = 5, shape = 21, size = 5, stroke = 0.8, colour = key_col) +
+  annotate("point", x = key_x, y = 4, shape = 1,  size = 3, colour = key_col) +
+  annotate("point", x = key_x, y = 4, shape = 21, size = 5, stroke = 0.8, colour = key_col) +
+  annotate("point", x = key_x, y = 3, shape = 1,  size = 3, colour = key_col) +
+  annotate("text", x = key_x + 0.12, y = 5:3, hjust = 0, size = 3.1, colour = key_col,
+           label = c("enriched, per-ROI and ROI × layer null",
+                     "enriched, ROI × layer null only",
+                     "not enriched"))
+panelA
+```
+
+## Panel B: C3 near vessels, Control vs PCD
+
+```{r figS3B, fig.width=5, fig.height=4}
+pp <- readRDS("output/vessel_patient_rate.rds") |> filter(cluster_celltype == "C3")
+pat_cols <- metadata(spe)$color_vectors$Patient_ID
+panelB <- ggplot(pp, aes(grp, rate)) +
+  stat_summary(fun = median, geom = "crossbar", width = 0.5, linewidth = 0.3, colour = "grey40") +
+  geom_point(aes(colour = Patient_ID), size = 3) +
+  scale_colour_manual(values = pat_cols, name = "Patient") +
+  labs(x = NULL, y = "C3 objects within 20 µm of a vessel (%)") +
+  theme_minimal(base_size = 11) + pad
+panelB
+```
+
+## Panel C: pairwise neighbourhood interactions
+
+Per ROI, a pair scores +1 (attraction), −1 (avoidance) or 0. Dots mark pairs with
+|mean| ≥ 0.5 over ≥ 3 ROIs.
+
+```{r figS3C, fig.width=7, fig.height=6}
+inter <- readRDS("output/neighbourhood_inter.rds")
+mat <- inter |>
+  filter(from_label %in% incl, to_label %in% incl, !is.na(sigval)) |>
+  group_by(from_label, to_label) |>
+  summarise(mean_sig = mean(sigval), n_rois = dplyr::n(), .groups = "drop") |>
+  mutate(sig = abs(mean_sig) >= 0.5 & n_rois >= 3,
+         from_label = factor(from_label, levels = incl),
+         to_label   = factor(to_label,   levels = rev(incl)))
+panelC <- ggplot(mat, aes(from_label, to_label, fill = mean_sig)) +
+  geom_tile(colour = "white") +
+  geom_point(data = subset(mat, sig), size = 0.9, colour = "black") +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B",
+                       midpoint = 0, limits = c(-1, 1),
+                       name = "mean score\n(+1 attract\n−1 avoid)") +
+  labs(x = "Cluster", y = "Neighbour cluster") +
+  coord_fixed() + theme_minimal(base_size = 10) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) + pad
+panelC
+```
+
+## Assemble
+
+```{r figS3, fig.width=12, fig.height=11}
+top   <- cowplot::plot_grid(panelA, panelB, nrow = 1, rel_widths = c(0.6, 0.4),
+                            labels = c("A", "B"), label_size = 16)
+figS3 <- cowplot::plot_grid(top, panelC, ncol = 1, rel_heights = c(0.75, 1),
+                            labels = c("", "C"), label_size = 16)
+figS3
+```
+
+```{r figS3-save, eval = isTRUE(getOption("imc.save_figures"))}
+ggsave("output/figures/FigS3.pdf", figS3, width = 12, height = 11, device = cairo_pdf)
+```

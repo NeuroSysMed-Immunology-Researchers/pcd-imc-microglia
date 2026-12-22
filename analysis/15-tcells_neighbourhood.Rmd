@@ -1,0 +1,77 @@
+# Microglia next to T cells
+
+```{r project-root-15-tcells_neighbourhood, include=FALSE}
+# Paths are relative to the project folder (the folder with pcd-imc-microglia.Rproj),
+# wherever this file is knitted from.
+.root <- normalizePath(getwd())
+while (!file.exists(file.path(.root, "pcd-imc-microglia.Rproj")) && dirname(.root) != .root) .root <- dirname(.root)
+knitr::opts_knit$set(root.dir = .root)
+```
+
+Is any microglial cluster next to the hand-annotated T cells (13-tcells_imc) more or less often than
+chance? T cells are added to each ROI's 10-nearest-neighbour graph and labels are permuted 1,000
+times within the ROI (one-sided P ≤ 0.05).
+
+```{r nbmt-setup, include=FALSE}
+knitr::opts_chunk$set(message = FALSE, warning = FALSE)
+library(dplyr); library(SpatialExperiment)
+
+knn_idx <- function(XY, k) {     # k nearest neighbours of each point
+  D <- as.matrix(dist(XY)); diag(D) <- Inf
+  t(apply(D, 1, function(d) order(d)[seq_len(k)]))
+}
+```
+
+```{r nbmt-data}
+spe <- readRDS("output/spe.rds")
+sc  <- spatialCoords(spe)
+mg_all <- data.frame(x = sc[, 1], y = sc[, 2], sample_id = as.character(spe$sample_id),
+                     label = as.character(spe$cluster_celltype))
+mg_all <- mg_all[mg_all$label %in% paste0("C", 1:15), ]
+
+tc_all <- readRDS("output/tcells/tcell_imc_panels.rds")$tc   # same 1 µm pixel grid as the IMC images
+stopifnot(nrow(tc_all) > 0, all(tc_all$x >= 0 & tc_all$x <= 1200 & tc_all$y >= 0 & tc_all$y <= 1200))
+```
+
+```{r nbmt-test}
+clusters <- sort(unique(mg_all$label))
+
+test_roi <- function(id, B = 1000, k = 10) {
+  tc <- tc_all[tc_all$sample_id == id, ]
+  mg <- mg_all[mg_all$sample_id == id, c("x", "y", "label")]
+  if (!nrow(tc) || !nrow(mg)) return(NULL)
+
+  pts <- rbind(data.frame(x = tc$x, y = tc$y, label = "Tcell"), mg)
+  nn  <- knn_idx(pts[, c("x", "y")], min(k, nrow(pts) - 1L))
+  lab <- pts$label
+
+  # T cell -> cluster edges for a labelling (positions and graph fixed)
+  count_fun <- function(lb) as.integer(table(factor(lb[nn[lb == "Tcell", , drop = FALSE]], levels = clusters)))
+  obs  <- count_fun(lab)
+  null <- vapply(seq_len(B), function(b) count_fun(sample(lab)), numeric(length(clusters)))
+
+  p_gt <- (1 + rowSums(null >= obs)) / (B + 1)
+  p_lt <- (1 + rowSums(null <= obs)) / (B + 1)
+  sig  <- ifelse(p_gt <= 0.05, 1L, ifelse(p_lt <= 0.05, -1L, 0L))
+  sig[as.integer(table(factor(mg$label, levels = clusters))) == 0] <- NA_integer_   # cluster absent
+
+  data.frame(sample_id = id, to_label = clusters, sigval = sig)
+}
+
+set.seed(1)
+inter_t <- do.call(rbind, lapply(unique(mg_all$sample_id), test_roi))
+
+tested <- inter_t[!is.na(inter_t$sigval), ]
+cat(sprintf("%d ROIs, %d cluster-by-ROI tests: attraction %.1f%%, avoidance %.1f%%\n",
+            length(unique(tested$sample_id)), nrow(tested),
+            100 * mean(tested$sigval == 1), 100 * mean(tested$sigval == -1)))
+
+inter_t |>
+  group_by(cluster = to_label) |>
+  summarise(n_rois     = sum(!is.na(sigval)),
+            attracted  = round(mean(sigval ==  1, na.rm = TRUE), 2),
+            avoided    = round(mean(sigval == -1, na.rm = TRUE), 2),
+            mean_score = round(mean(sigval, na.rm = TRUE), 2), .groups = "drop") |>
+  arrange(desc(mean_score)) |>
+  knitr::kable(caption = "Share of ROIs with attraction or avoidance next to T cells, per cluster (mean score: +1 attraction, −1 avoidance).")
+```
